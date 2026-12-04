@@ -67,9 +67,9 @@ function icon(name) {
   path.setAttribute("d", ICONS[name]); svg.append(path); return svg;
 }
 // The logo has a light and a dark version; CSS shows the one that fits the background.
-const mark = cls => el("span", {className: "mark " + cls, "aria-hidden": "true"}, el("img", {src: "assets/mark.png", alt: "", className: "on-light"}), el("img", {src: "assets/mark-dark.png", alt: "", className: "on-dark"}));
+const mark = cls => el("span", {className: "mark " + cls, "aria-hidden": "true"}, el("img", {src: "mark.png", alt: "", className: "on-light"}), el("img", {src: "mark-dark.png", alt: "", className: "on-dark"}));
 const wordmark = () => el("span", {className: "wordmark", dir: "ltr"}, "NEXA ", el("b", {}, "AI"));
-const orbit = () => el("div", {className: "orbit"}, el("img", {src: "assets/mark-dark.png", alt: "NEXA AI"}), el("span", {className: "ring"}), el("span", {className: "ring outer"}), icon("star"));
+const orbit = () => el("div", {className: "orbit"}, el("img", {src: "mark-dark.png", alt: "NEXA AI"}), el("span", {className: "ring"}), el("span", {className: "ring outer"}), icon("star"));
 function autosize(box) { const fit = () => { box.style.height = "auto"; box.style.height = Math.min(box.scrollHeight, 180) + "px"; }; box.addEventListener("input", fit); return fit; }
 const sendButton = label => el("button", {className: "primary round", "aria-label": label, title: label}, icon("send"));
 
