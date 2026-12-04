@@ -1,0 +1,2 @@
+Sora and IBM Plex Sans Arabic are distributed under the SIL Open Font License 1.1 (https://openfontlicense.org),
+packaged via Fontsource.

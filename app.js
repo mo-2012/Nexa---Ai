@@ -1,0 +1,316 @@
+"use strict";
+const $app = document.getElementById("app");
+const store = {get(k, d) { try { return localStorage.getItem(k) || d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} }};
+let lang = store.get("lang", (navigator.language || "").startsWith("ar") ? "ar" : "en");
+let theme = store.get("theme", "system");
+let S = {}, current = 0, busy = false, pending = "", collapsed = store.get("collapsed", "") === "1";
+const t = k => STRINGS[lang][k] || STRINGS.en[k] || STRINGS[lang].generic;
+
+function applyPrefs() {
+  const r = document.documentElement;
+  r.lang = lang; r.dir = lang === "ar" ? "rtl" : "ltr";
+  if (theme === "system") delete r.dataset.theme; else r.dataset.theme = theme;
+}
+// DOM helper: text is always inserted as text nodes, never as HTML.
+function el(tag, props = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k.startsWith("on") ? n.addEventListener(k.slice(2), v) : k in n ? n[k] = v : n.setAttribute(k, v);
+  n.append(...kids.flat(Infinity).filter(x => x !== null && x !== false));
+  return n;
+}
+const errText = e => e.code === "provider_error" || (e.code === "server_error" && e.message) ? e.message : (STRINGS.en[e.code] ? t(e.code) : t("generic") + (e.code ? " (" + e.code + ")" : ""));
+
+// Minimal safe Markdown: fenced code, headings, lists, bold, inline code, http links.
+function inline(text) {
+  return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/).map(p => {
+    if (/^`.+`$/.test(p)) return el("code", {dir: "ltr"}, p.slice(1, -1));
+    if (/^\*\*.+\*\*$/.test(p)) return el("strong", {}, p.slice(2, -2));
+    const m = p.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/);
+    return m ? el("a", {href: m[2], target: "_blank", rel: "noopener noreferrer"}, m[1]) : p;
+  });
+}
+function markdown(src) {
+  const out = el("div", {className: "md"});
+  src.split(/^```/m).forEach((part, i) => {
+    if (i % 2) {
+      const code = part.replace(/^[^\n]*\n/, "");
+      out.append(el("div", {className: "code", dir: "ltr"}, copyBtn(code), el("pre", {}, el("code", {}, code))));
+      return;
+    }
+    let list = null, table = null;
+    for (const line of part.split("\n")) {
+      if (/^\s*\|.*\|\s*$/.test(line)) {
+        if (/^[\s|:-]+$/.test(line)) continue;
+        const first = !table;
+        if (first) { table = el("table", {dir: "auto"}); out.append(el("div", {className: "scroll"}, table)); list = null; }
+        table.append(el("tr", {}, line.trim().slice(1, -1).split("|").map(c => el(first ? "th" : "td", {}, inline(c.trim())))));
+        continue;
+      }
+      table = null;
+      const li = line.match(/^\s*(?:[-*]|\d+\.)\s+(.*)/), h = line.match(/^#{1,4}\s+(.*)/);
+      if (li) { const tag = /^\s*\d/.test(line) ? "OL" : "UL"; if (!list || list.tagName !== tag) out.append(list = el(tag.toLowerCase(), {dir: "auto"})); list.append(el("li", {}, inline(li[1]))); continue; }
+      list = null;
+      if (h) out.append(el("h3", {dir: "auto"}, inline(h[1])));
+      else if (line.trim()) out.append(el("p", {dir: "auto"}, inline(line)));
+    }
+  });
+  return out;
+}
+function copyBtn(text) {
+  return el("button", {type: "button", className: "iconbtn", title: t("copy"), "aria-label": t("copy"), onclick: async e => { const b = e.currentTarget; try { await navigator.clipboard.writeText(text); b.classList.add("done"); b.title = t("copied"); setTimeout(() => b.classList.remove("done"), 1500); } catch {} }}, icon("copy"));
+}
+
+const ICONS = {menu: "M4 7h16M4 12h16M4 17h10", edit: "M5 19h4L19 9l-4-4L5 15zM13 7l4 4", trash: "M5 7h14M9 7V5h6v2m-8 0 1 13h8l1-13", copy: "M9 9h10v11H9zM5 15V4h10", redo: "M19 12a7 7 0 1 1-2-5m2-3v4h-4", dash: "M5 20V11m7 9V4m7 16v-6", theme: "M12 4a8 8 0 1 0 8 8c-5 2-10-3-8-8z", shield: "M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z", home: "M4 11 12 4l8 7v9h-5v-6H9v6H4z", chat: "M4 5h16v11H9l-5 4z", settings: "M4 7h9m4 0h3M4 17h3m4 0h9M15 4v6M9 14v6", logout: "M10 4H5v16h5m4-12 4 4-4 4m4-4H9", send: "M12 19V5m-6 6 6-6 6 6", plus: "M12 5v14M5 12h14", check: "M5 12.500l4.500 4.500L19 7", alert: "M12 9v4m0 4h.01M4 20h16L12 4z", eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6", eyeoff: "M3 3l18 18M10.600 6.100A9.500 9.500 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.200 3.800M6.400 6.900C3.700 8.700 2 12 2 12s4 7 10 7c1.600 0 3-.4 4.200-1M9.900 9.900a3 3 0 0 0 4.200 4.200", sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.500 1.500m11 11L19 19M5 19l1.500-1.500m11-11L19 5", monitor: "M3 5h18v11H3zM8 20h8m-4-4v4", star: "M12 2c1 6.5 3.500 9 10 10-6.500 1-9 3.500-10 10-1-6.500-3.500-9-10-10 6.500-1 9-3.500 10-10z"};
+function icon(name) {
+  const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
+  svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("class", "icon i-" + name); svg.setAttribute("aria-hidden", "true");
+  path.setAttribute("d", ICONS[name]); svg.append(path); return svg;
+}
+// The logo has a light and a dark version; CSS shows the one that fits the background.
+const mark = cls => el("span", {className: "mark " + cls, "aria-hidden": "true"}, el("img", {src: "assets/mark.png", alt: "", className: "on-light"}), el("img", {src: "assets/mark-dark.png", alt: "", className: "on-dark"}));
+const wordmark = () => el("span", {className: "wordmark", dir: "ltr"}, "NEXA ", el("b", {}, "AI"));
+const orbit = () => el("div", {className: "orbit"}, el("img", {src: "assets/mark-dark.png", alt: "NEXA AI"}), el("span", {className: "ring"}), el("span", {className: "ring outer"}), icon("star"));
+function autosize(box) { const fit = () => { box.style.height = "auto"; box.style.height = Math.min(box.scrollHeight, 180) + "px"; }; box.addEventListener("input", fit); return fit; }
+const sendButton = label => el("button", {className: "primary round", "aria-label": label, title: label}, icon("send"));
+
+const swap = fn => document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches ? document.startViewTransition(fn) : fn();
+function toast(text, kind = "ok") {
+  let box = document.getElementById("toasts");
+  if (!box) { box = el("div", {id: "toasts", role: "status", "aria-live": "polite"}); document.body.append(box); }
+  const n = el("div", {className: "toast " + kind}, icon(kind === "ok" ? "check" : "alert"), el("span", {}, text));
+  box.append(n); setTimeout(() => { n.classList.add("out"); setTimeout(() => n.remove(), 250); }, 2800);
+}
+function strength(pw) { return Math.min(4, (pw.length >= 10) + (/[a-z]/.test(pw) && /[A-Z\u0600-\u06FF]/.test(pw)) + /\d/.test(pw) + /[^\w\s]/.test(pw)); }
+function passwordField(label, name, extra = {}, meter = false) {
+  const inp = el("input", {name, type: "password", required: true, dir: "auto", ...extra});
+  const eye = el("button", {type: "button", className: "iconbtn eye", "aria-label": t("showPw"), onclick: () => {
+    const show = inp.type === "password"; inp.type = show ? "text" : "password";
+    eye.replaceChildren(icon(show ? "eyeoff" : "eye")); eye.setAttribute("aria-label", t(show ? "hidePw" : "showPw")); inp.focus();
+  }}, icon("eye"));
+  const caps = el("small", {className: "caps", hidden: true}, t("capsOn"));
+  inp.addEventListener("keyup", e => { caps.hidden = !(e.getModifierState && e.getModifierState("CapsLock")); });
+  inp.addEventListener("blur", () => { caps.hidden = true; });
+  const bar = meter ? el("div", {className: "meter", "data-s": "0"}, el("i"), el("i"), el("i"), el("i"), el("small", {})) : null;
+  if (bar) inp.addEventListener("input", () => { const n = inp.value ? Math.max(1, strength(inp.value)) : 0; bar.dataset.s = n; bar.lastChild.textContent = n ? t(["", "pwWeak", "pwOk", "pwGood", "pwStrong"][n]) : ""; });
+  return el("label", {}, t(label), el("div", {className: "pwrow"}, inp, eye), caps, bar);
+}
+function segmented(options, value, onpick) {
+  const wrap = el("div", {className: "seg", role: "radiogroup"});
+  options.forEach(([v, label, ic]) => wrap.append(el("button", {type: "button", role: "radio", "aria-checked": String(v === value), className: v === value ? "on" : "", onclick: e => {
+    wrap.querySelectorAll("button").forEach(b => { const on = b === e.currentTarget; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); });
+    onpick(v);
+  }}, ic ? icon(ic) : null, label)));
+  return wrap;
+}
+
+async function refresh() { S = await api("state"); }
+const isDark = () => theme === "dark" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+const iconBtn = (name, label, onclick, cls = "") => el("button", {type: "button", className: "iconbtn " + cls, title: label, "aria-label": label, onclick}, icon(name));
+const themeBtn = () => iconBtn("theme", t("theme"), () => { theme = isDark() ? "light" : "dark"; store.set("theme", theme); swap(applyPrefs); });
+const brand = href => el("a", {className: "brand", href}, mark("small"), wordmark());
+const go = hash => { if (location.hash === hash) route(); else location.hash = hash; };
+
+let routeId = 0;
+async function route() {
+  const id = ++routeId;
+  applyPrefs();
+  try {
+    await refresh();
+    if (id !== routeId) return;
+    document.body.classList.remove("drawer-open");
+    const page = location.hash.slice(1);
+    if (page === "privacy") return privacyView();
+    if (!S.user) return page === "login" ? authView("login") : page === "register" ? authView("register") : landingView();
+    await shell({dashboard: "dashboard", settings: "settings"}[page] || "chat", id);
+  } catch (e) { $app.replaceChildren(el("main", {className: "narrow"}, el("p", {className: "error"}, errText(e)), el("button", {type: "button", className: "primary", onclick: route}, t("reload")))); }
+}
+
+function input(label, name, type, extra = {}) { return el("label", {}, t(label), el("input", {name, type, required: true, dir: "auto", ...extra})); }
+function checkbox(label, name, checked, required) { return el("label", {className: "check"}, el("input", {type: "checkbox", name, value: "yes", checked, required}), el("span", {}, t(label))); }
+function form(fields, submit, handler) {
+  const msg = el("p", {className: "error", role: "alert"});
+  const button = el("button", {className: "primary"}, el("span", {className: "label"}, t(submit)), el("span", {className: "spin", "aria-hidden": "true"}));
+  return el("form", {className: "stack", onsubmit: async e => {
+    e.preventDefault(); msg.className = "error"; msg.textContent = ""; button.disabled = true; button.classList.add("loading");
+    try { await handler(Object.fromEntries(new FormData(e.target)), msg, e.target); } catch (x) { msg.textContent = errText(x); e.target.classList.remove("shake"); void e.target.offsetWidth; e.target.classList.add("shake"); }
+    button.disabled = false; button.classList.remove("loading");
+  }}, fields, button, msg);
+}
+function langSelect() {
+  return el("select", {className: "lang", "aria-label": t("language"), onchange: e => { lang = e.target.value; store.set("lang", lang); route(); }},
+    [["en", "English"], ["ar", "العربية"]].map(([v, n]) => el("option", {value: v, selected: v === lang}, n)));
+}
+function composer(placeholder, onSend) {
+  const box = el("textarea", {rows: 1, dir: "auto", placeholder: t(placeholder), "aria-label": t(placeholder), maxLength: 8000});
+  const fit = autosize(box), button = sendButton(t("send"));
+  const node = el("form", {className: "composer", onsubmit: e => { e.preventDefault(); onSend(); }}, box, button);
+  box.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) { e.preventDefault(); onSend(); } });
+  return {node, box, button, fit, set(v) { box.value = v; fit(); }};
+}
+
+function landingView() {
+  const c = composer("ask", () => { if (!c.box.value.trim()) return; pending = c.box.value; go(S.registration ? "#register" : "#login"); });
+  $app.replaceChildren(el("div", {className: "landing"},
+    el("div", {className: "night"},
+      el("header", {className: "top"}, brand("#"), el("div", {className: "actions"}, langSelect(), themeBtn(), el("a", {className: "button", href: "#register"}, t("register")), el("a", {className: "button", href: "#login"}, t("login")))),
+      el("div", {className: "intro"}, orbit(), el("h1", {}, t("heroTitle")), el("p", {}, t("heroSub")), c.node,
+        el("a", {className: "button cta", href: "#register"}, t("register")), S.registration ? null : el("p", {className: "note"}, t("closed")))),
+    el("div", {className: "features"}, [1, 2, 3].map(n => el("div", {}, el("h2", {}, t(`f${n}t`)), el("p", {className: "muted"}, t("f" + n))))),
+    el("footer", {}, el("a", {href: "#privacy"}, t("privacyTitle")), el("small", {className: "muted"}, t("disclaimer")))));
+}
+function privacyView() {
+  $app.replaceChildren(el("main", {className: "document"}, el("div", {className: "top"}, brand("#"), el("div", {className: "actions"}, langSelect(), themeBtn())),
+    el("h1", {}, t("privacyTitle")), [1, 2, 3, 4].map(n => [el("h2", {}, t(`p${n}h`)), el("p", {}, t("pv" + n))]), el("p", {}, el("a", {href: "#"}, t("back")))));
+}
+function authView(mode) {
+  const reg = mode === "register";
+  queueMicrotask(() => { if (matchMedia("(pointer: fine)").matches) $app.querySelector("main input")?.focus(); });
+  $app.replaceChildren(el("div", {className: "auth"},
+    el("div", {className: "stage night"}, orbit(), el("p", {className: "stage-name", dir: "ltr"}, "NEXA ", el("b", {}, "AI")), el("p", {}, t("tagline"))),
+    el("main", {}, el("a", {href: "#", className: "authmark"}, mark("medium")), el("h1", {}, t(mode)),
+      reg && !S.registration ? el("p", {className: "warn"}, t("closed")) : form([reg ? input("name", "name", "text", {autocomplete: "name"}) : null, input("email", "email", "email", {autocomplete: "email"}), passwordField("password", "password", {autocomplete: reg ? "new-password" : "current-password"}, reg),
+        reg ? [checkbox("accept", "accept", false, true), el("a", {href: "#privacy", target: "_blank"}, t("privacyTitle"))] : null], mode,
+        async d => { await api(mode, d); go("#chat"); }),
+      el("div", {className: "auth-foot"}, el("a", {href: reg ? "#login" : "#register"}, t(reg ? "login" : "register")), langSelect()))));
+}
+
+async function shell(page, id) {
+  const history = el("div", {className: "history"});
+  const search = el("input", {type: "search", placeholder: t("search"), "aria-label": t("search"), oninput: () => { clearTimeout(search.timer); search.timer = setTimeout(loadList, 300); }});
+  const title = el("span", {className: "title", dir: "auto"});
+  const main = el("main", {className: "page-" + page});
+  const toggle = () => {
+    if (matchMedia("(max-width: 860px)").matches) document.body.classList.toggle("drawer-open");
+    else { collapsed = !collapsed; store.set("collapsed", collapsed ? "1" : ""); root.classList.toggle("collapsed", collapsed); }
+  };
+  const close = () => document.body.classList.remove("drawer-open");
+  const navLink = (p, ic, label) => el("a", {href: "#" + p, className: "navitem" + (p === page ? " on" : ""), onclick: close}, icon(ic), el("span", {}, t(label)));
+  const newChat = () => { if (busy) return; current = 0; close(); go("#chat"); };
+  const side = el("aside", {id: "side"},
+    el("div", {className: "side-head"}, brand("#chat"), iconBtn("menu", t("menu"), toggle)),
+    el("button", {type: "button", className: "new", onclick: newChat}, icon("plus"), t("newChat")),
+    search, history,
+    el("a", {href: "#settings", className: "me", onclick: close}, el("span", {className: "av"}, [...S.user.name.trim()][0]?.toUpperCase() || "?"), el("span", {className: "who"}, el("b", {dir: "auto"}, S.user.name), el("small", {className: "muted", dir: "ltr"}, S.user.email))),
+    el("nav", {}, navLink("dashboard", "dash", "dashboard"), navLink("settings", "settings", "settings"), navLink("privacy", "shield", "privacyTitle"),
+      el("button", {type: "button", className: "navitem out", onclick: async () => { await api("logout", {}); current = 0; pending = ""; go("#"); }}, icon("logout"), el("span", {}, t("logout")))));
+  const root = el("div", {className: "shell" + (collapsed ? " collapsed" : "")}, side, el("div", {className: "scrim", onclick: close}),
+    el("div", {className: "pane"}, el("header", {className: "bar"}, iconBtn("menu", t("menu"), toggle, "opener"), title, themeBtn(), iconBtn("plus", t("newChat"), newChat, "barnew")), main));
+  $app.replaceChildren(root);
+
+  async function loadList() {
+    const items = (await api("conversations", undefined, "&q=" + encodeURIComponent(search.value))).items;
+    const day = new Date().toISOString().slice(0, 10);
+    const rows = list => el("ul", {}, list.map(c => el("li", {className: +c.id === current && page === "chat" ? "on" : ""},
+      el("button", {type: "button", className: "open", dir: "auto", onclick: () => { if (busy) return; current = +c.id; close(); go("#chat"); }}, c.title),
+      iconBtn("edit", t("rename"), async () => { const v = prompt(t("renameAsk"), c.title); if (v?.trim()) { await api("rename_conversation", {id: +c.id, title: v}); await loadList(); } }),
+      iconBtn("trash", t("del"), async () => { if (busy || !confirm(t("confirmDel"))) return; await api("delete_conversation", {id: +c.id}); if (+c.id === current) { current = 0; go("#chat"); } else await loadList(); }))));
+    const groups = [["today_g", items.filter(c => c.updated_at.startsWith(day))], ["earlier", items.filter(c => !c.updated_at.startsWith(day))]];
+    history.replaceChildren(...groups.filter(g => g[1].length).flatMap(([k, list]) => [el("h2", {}, t(k)), rows(list)]));
+    if (!items.length) history.append(el("p", {className: "muted"}, t("none")));
+    title.textContent = page !== "chat" ? t(page) : items.find(c => +c.id === current)?.title || "NEXA AI";
+  }
+  await loadList();
+  if (id !== routeId) return;
+  if (page === "chat") await chatView(main, loadList);
+  else if (page === "dashboard") dashboardView(main);
+  else settingsView(main);
+}
+
+function dashboardView(main) {
+  const p = S.provider, s = S.stats, owner = S.user.role === "owner";
+  const stat = (k, v) => el("div", {}, el("dt", {}, t(k)), el("dd", {}, String(v)));
+  main.append(el("div", {className: "page"}, el("h1", {dir: "auto"}, `${t("welcome")}, ${S.user.name}`),
+    el("dl", {className: "stats"}, stat("conversations", s.conversations), stat("messages", s.messages),
+      stat(owner ? "today" : "yourLimit", owner ? s.requests_today : `${s.requests_today - s.errors_today} / ${p.daily_limit}`),
+      owner ? [stat("errors", s.errors_today), stat("tokens", s.tokens_month), stat("members", S.site.members)] : null),
+    owner ? [el("h2", {}, t("provider")), el("p", {className: "provider"}, el("span", {className: "dot" + (p.configured ? " ready" : "")}), el("bdi", {}, p.configured ? p.model : t("notConfigured"))),
+      p.fallback ? el("p", {className: "provider"}, el("span", {className: "dot"}), el("bdi", {}, p.fallback.model), el("small", {className: "muted"}, t("fallback"))) : null,
+      el("p", {className: "muted"}, t("later"))] : null));
+}
+
+async function chatView(main, loadList) {
+  const log = el("div", {className: "log", "aria-live": "polite"}), msg = el("p", {className: "error", role: "alert"});
+  const c = composer("type", () => send({}));
+  const chat = el("div", {className: "chat"}, log, el("div", {className: "dock"}, msg, c.node, el("small", {className: "muted"}, S.provider.configured ? t("disclaimer") : t("no_provider"))));
+  main.append(chat);
+  async function loadLog() {
+    const items = current ? (await api("messages", undefined, "&id=" + current)).items : [];
+    chat.classList.toggle("fresh", !items.length);
+    log.replaceChildren(...items.map((m, i) => el("article", {className: m.role}, m.role === "assistant" ? mark("avatar") : null, markdown(m.content),
+      el("div", {className: "tools"}, copyBtn(m.content),
+        m.role === "user" ? iconBtn("edit", t("edit"), () => { c.set(m.content); c.box.focus(); }) : null,
+        m.role === "assistant" && i === items.length - 1 ? iconBtn("redo", t("regenerate"), () => send({regenerate: true})) : null,
+        m.model && S.user.role === "owner" ? el("small", {className: "muted", dir: "ltr"}, m.model) : null))));
+    if (!items.length) log.append(el("div", {className: "empty"}, mark("large"), el("h1", {}, t("emptyTitle"))));
+    chat.querySelector(".chips")?.remove();
+    if (!items.length) c.node.after(el("div", {className: "chips"}, [1, 2, 3].map(n => el("button", {type: "button", onclick: () => { c.set(t("p" + n)); c.box.focus(); }}, t("s" + n)))));
+    if (items.length && items[items.length - 1].role === "user" && !busy) log.append(el("button", {type: "button", className: "retry", onclick: () => send({retry: true})}, icon("redo"), t("retry")));
+    log.scrollTop = log.scrollHeight;
+  }
+  async function send(flags) {
+    const again = flags.retry || flags.regenerate, text = c.box.value.trim();
+    if (busy || (!again && !text)) return;
+    busy = true; c.button.disabled = true; msg.textContent = "";
+    chat.classList.remove("fresh");
+    log.querySelectorAll(":scope > button, :scope > .empty").forEach(b => b.remove());
+    chat.querySelector(".chips")?.remove();
+    if (!again) log.append(el("article", {className: "user"}, markdown(text)));
+    log.append(el("p", {className: "thinking muted", role: "status"}, el("span", {className: "dots"}, el("i"), el("i"), el("i")), t("thinking"))); log.scrollTop = log.scrollHeight;
+    try { const r = await api("send", {...flags, content: again ? "" : text, conversation_id: current}); current = r.conversation_id; if (!again) c.set(""); }
+    catch (e) { msg.textContent = errText(e); if (e.data?.conversation_id) { current = e.data.conversation_id; if (!again) c.set(""); } }
+    busy = false; c.button.disabled = false;
+    if (!chat.isConnected) return;
+    await Promise.all([loadList(), loadLog()]);
+  }
+  await loadLog();
+  if (pending) { c.set(pending); pending = ""; await send({}); }
+}
+
+function fallbackForm(group) {
+  const f = S.provider.fallback;
+  const field = (label, name, type, value, required) => el("label", {}, t(label), el("input", {name, type, value, required, dir: "ltr", autocomplete: "off"}));
+  return group("fallback", el("p", {className: "muted"}, t("fallbackHint")),
+    form([field("baseUrl", "base_url", "url", f?.base_url || "https://api.groq.com/openai/v1", true), field("modelName", "model", "text", f?.model || "openai/gpt-oss-120b", true), field(f ? "keyKeep" : "apiKey", "api_key", "password", "", !f)], "save",
+      async d => { await api("save_fallback", d); await route(); }),
+    f ? el("button", {type: "button", onclick: async () => { await api("save_fallback", {remove: true}); await route(); }}, t("removeFallback")) : null);
+}
+function siteForm(group) {
+  const s = S.site, num = (label, name, max) => el("label", {}, t(label), el("input", {name, type: "number", min: 1, max, value: s[name], required: true}));
+  return group("publicAccess", el("p", {className: "warn"}, t("publicWarn")),
+    form([checkbox("allowReg", "allow_registration", s.allow_registration, false), num("userLimit", "user_daily_limit", 1000), num("siteLimit", "daily_request_limit", 100000)], "save",
+      async (d, msg) => { await api("save_site", d); toast(t("saved")); }));
+}
+let stab = "account";
+function settingsView(main) {
+  const owner = S.user.role === "owner";
+  const group = (title, ...kids) => el("div", {className: "group"}, el("h2", {}, t(title)), el("div", {className: "stack"}, kids));
+  const panels = {
+    account: () => [
+      group("profile", form([input("name", "name", "text", {value: S.user.name, autocomplete: "name", maxLength: 100}), el("label", {}, t("email"), el("input", {value: S.user.email, disabled: true, dir: "ltr"}))], "save",
+        async d => { await api("update_profile", d); await refresh(); toast(t("saved")); })),
+      group("changePw", form([passwordField("current", "current", {autocomplete: "current-password"}), passwordField("newPw", "new", {autocomplete: "new-password"}, true)], "save",
+        async (d, msg, f) => { await api("change_password", d); f.reset(); toast(t("saved")); }))],
+    appearance: () => [group("appearance",
+      el("div", {className: "field"}, el("span", {}, t("language")), segmented([["en", "English"], ["ar", "العربية"]], lang, v => { lang = v; store.set("lang", v); route(); })),
+      el("div", {className: "field"}, el("span", {}, t("theme")), segmented([["system", t("system"), "monitor"], ["light", t("light"), "sun"], ["dark", t("dark"), "theme"]], theme, v => { theme = v; store.set("theme", v); swap(applyPrefs); })))],
+    data: () => [
+      group("data", el("p", {className: "muted"}, t("privacy")), el("button", {type: "button", className: "button", onclick: () => exportData().catch(e => toast(errText(e), "err"))}, t("export")), el("a", {href: "#privacy"}, t("privacyTitle"))),
+      owner ? null : group("deleteAccount", el("p", {className: "muted"}, t("deleteHint")), form([passwordField("current", "current", {autocomplete: "current-password"})], "deleteAccount",
+        async d => { if (!confirm(t("deleteHint"))) return; await api("delete_account", d); current = 0; go("#"); }))],
+    admin: () => [siteForm(group), el("p", {className: "muted"}, t("keysNote"))],
+  };
+  const tabs = ["account", "appearance", "data", ...(owner ? ["admin"] : [])];
+  if (!tabs.includes(stab)) stab = "account";
+  const body = el("div", {className: "tabpanel"});
+  const bar = el("div", {className: "tabs", role: "tablist"}, tabs.map(k => el("button", {type: "button", role: "tab", "data-k": k, onclick: () => { stab = k; show(); }}, t("tab_" + k))));
+  function show() {
+    bar.querySelectorAll("button").forEach(b => { const on = b.dataset.k === stab; b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); });
+    body.replaceChildren(...panels[stab]().flat().filter(Boolean));
+  }
+  show();
+  main.append(el("div", {className: "page"}, el("h1", {}, t("settings")), bar, body));
+}
+
+window.addEventListener("hashchange", route);
+window.addEventListener("keydown", e => { if (e.key === "Escape") document.body.classList.remove("drawer-open"); });
+route();

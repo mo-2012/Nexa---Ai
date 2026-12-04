@@ -1,0 +1,1 @@
+(function(){try{var t=localStorage.getItem("theme"),l=localStorage.getItem("lang")||((navigator.language||"").indexOf("ar")===0?"ar":"en"),r=document.documentElement;if(t==="dark"||t==="light")r.dataset.theme=t;r.lang=l;r.dir=l==="ar"?"rtl":"ltr"}catch(e){}})();
