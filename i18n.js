@@ -1,9 +1,9 @@
 "use strict";
 const STRINGS = {
- en: {fallback:"Fallback provider",fallbackHint:"Used when the main provider is busy or unreachable. Your message and recent history are then sent to this provider too.",baseUrl:"Base URL",modelName:"Model",apiKey:"API key",keyKeep:"API key (saved; leave empty to keep it)",removeFallback:"Remove fallback",invalid_provider:"Use an https address, a model ID without spaces, and a full API key.",not_writable:"The server could not write the settings file.",forbidden:"Only the owner can do this.",ask:"Ask NEXA anything",askBtn:"Ask",history:"History",emptyTitle:"What should we work on?",s1:"Explain a topic simply",s2:"Help me plan a project",s3:"Review some code",p1:"Explain this topic in simple terms: ",p2:"Help me make a step-by-step plan for: ",p3:"Review this code and suggest improvements:\n",account:"Account",appearance:"Appearance",data:"Your data",signinHint:"Sign in to continue.",hint:"Enter to send, Shift+Enter for a new line",tagline:"Intelligence That Grows With You.",login:"Sign in",register:"Create account",email:"Email",password:"Password",name:"Name",home:"Home",chat:"Chat",settings:"Settings",logout:"Sign out",welcome:"Welcome",recent:"Recent conversations",none:"Nothing here yet.",provider:"AI provider",notConfigured:"Not configured",configured:"Configured (not live-checked)",status:"Usage",conversations:"Conversations",messages:"Messages",today:"AI requests today",errors:"Errors today",tokens:"Tokens this month (as reported by provider)",newChat:"New conversation",search:"Search history",type:"Write a message",send:"Send",copy:"Copy",copied:"Copied",del:"Delete",confirmDel:"Delete this conversation?",retry:"Retry reply",edit:"Edit and resend",thinking:"Waiting for the provider…",privacy:"Messages you send, plus recent history from that conversation, are sent to the configured AI provider.",language:"Language",theme:"Theme",system:"System",light:"Light",dark:"Dark",changePw:"Change password",current:"Current password",newPw:"New password (10+ characters)",save:"Save",saved:"Saved",export:"Export my data (JSON)",later:"Not built yet: Knowledge, Memory, Research, Models, Developer Center.",
-  bad_credentials:"Wrong email or password.",rate_limited:"Too many attempts. Wait and try again.",weak_password:"Password must be 10–72 characters.",invalid_email:"Invalid email.",invalid_name:"Invalid name.",email_taken:"Email already registered.",invalid_message:"Message is empty or over 8000 characters.",no_provider:"No AI provider is configured. Add it in app/config.php.",bad_csrf:"Session expired. Reload the page.",unauthenticated:"Please sign in again.",generic:"Something went wrong."},
+ en: {fallback:"Fallback provider",fallbackHint:"Used when the main provider is busy or unreachable. Your message and recent history are then sent to this provider too.",baseUrl:"Base URL",modelName:"Model",apiKey:"API key",keyKeep:"API key (saved; leave empty to keep it)",removeFallback:"Remove fallback",invalid_provider:"Use an https address, a model ID without spaces, and a full API key.",not_writable:"The server could not write the settings file.",forbidden:"Only the owner can do this.",ask:"Ask NEXA anything",askBtn:"Ask",history:"History",emptyTitle:"What should we work on?",s1:"Explain a topic simply",s2:"Help me plan a project",s3:"Review some code",p1:"Explain this topic in simple terms: ",p2:"Help me make a step-by-step plan for: ",p3:"Review this code and suggest improvements:\n",account:"Account",appearance:"Appearance",data:"Your data",signinHint:"Sign in to continue.",hint:"Enter to send, Shift+Enter for a new line",tagline:"Intelligence That Grows With You.",login:"Sign in",register:"Create account",email:"Email",password:"Password",name:"Name",home:"Home",chat:"Chat",settings:"Settings",logout:"Sign out",welcome:"Welcome",recent:"Recent conversations",none:"Nothing here yet.",provider:"AI provider",notConfigured:"Not configured",configured:"Configured (not live-checked)",status:"Usage",conversations:"Conversations",messages:"Messages",today:"AI requests today",errors:"Errors today",tokens:"Tokens this month (as reported by provider)",newChat:"New conversation",search:"Search history",type:"Write a message",send:"Send",copy:"Copy",copied:"Copied",del:"Delete",confirmDel:"Delete this conversation?",retry:"Retry reply",edit:"Edit and resend",thinking:"Waiting for the provider…",privacy:"Messages you send, plus recent history from that conversation, are sent to the configured AI provider.",language:"Language",theme:"Theme",system:"System",light:"Light",dark:"Dark",changePw:"Change password",current:"Current password",newPw:"New password (10+ characters)",save:"Save",saved:"Saved",export:"Export my data (JSON)",later:"Workspace features, research, code assistance, sharing, voice, files and developer API are enabled.",
+  bad_credentials:"Wrong email or password.",rate_limited:"Too many attempts. Wait and try again.",weak_password:"Password must be 10–72 characters.",invalid_email:"Invalid email.",invalid_name:"Invalid name.",email_taken:"Email already registered.",invalid_message:"Message is empty or over 8000 characters.",no_provider:"No AI provider is configured. Configure it in Supabase Edge Function secrets.",bad_csrf:"Session expired. Reload the page.",unauthenticated:"Please sign in again.",generic:"Something went wrong."},
  ar: {fallback:"المزوّد الاحتياطي",fallbackHint:"يُستخدم عندما يكون المزوّد الأساسي مشغولاً أو لا يمكن الوصول إليه. تُرسل إليه رسالتك والسجل الأخير.",baseUrl:"عنوان API",modelName:"الموديل",apiKey:"مفتاح API",keyKeep:"مفتاح API (محفوظ، اتركه فارغاً للإبقاء عليه)",removeFallback:"حذف المزوّد الاحتياطي",invalid_provider:"استخدم عنوان https ومعرّف موديل بدون مسافات ومفتاحاً كاملاً.",not_writable:"تعذّر على السيرفر حفظ ملف الإعدادات.",forbidden:"هذا متاح للمالك فقط.",ask:"اسأل NEXA أي شيء",askBtn:"اسأل",history:"السجل",emptyTitle:"على ماذا نعمل اليوم؟",s1:"اشرح لي موضوعاً ببساطة",s2:"ساعدني في تخطيط مشروع",s3:"راجع بعض الكود",p1:"اشرح هذا الموضوع ببساطة: ",p2:"ساعدني في وضع خطة خطوة بخطوة لـ: ",p3:"راجع هذا الكود واقترح تحسينات:\n",account:"الحساب",appearance:"المظهر",data:"بياناتك",signinHint:"سجّل الدخول للمتابعة.",hint:"Enter للإرسال و Shift+Enter لسطر جديد",tagline:"ذكاء ينمو معك.",login:"تسجيل الدخول",register:"إنشاء حساب",email:"البريد الإلكتروني",password:"كلمة المرور",name:"الاسم",home:"الرئيسية",chat:"المحادثة",settings:"الإعدادات",logout:"تسجيل الخروج",welcome:"أهلاً",recent:"المحادثات الأخيرة",none:"لا يوجد شيء بعد.",provider:"مزوّد الذكاء الاصطناعي",notConfigured:"غير مُعدّ",configured:"مُعدّ (لم يتم فحصه مباشرة)",status:"الاستخدام",conversations:"المحادثات",messages:"الرسائل",today:"طلبات الذكاء اليوم",errors:"أخطاء اليوم",tokens:"رموز هذا الشهر (حسب المزوّد)",newChat:"محادثة جديدة",search:"بحث في السجل",type:"اكتب رسالة",send:"إرسال",copy:"نسخ",copied:"تم النسخ",del:"حذف",confirmDel:"حذف هذه المحادثة؟",retry:"إعادة محاولة الرد",edit:"تعديل وإعادة إرسال",thinking:"في انتظار المزوّد…",privacy:"رسائلك والسجل الأخير للمحادثة تُرسل إلى مزوّد الذكاء الاصطناعي المُعدّ.",language:"اللغة",theme:"المظهر",system:"النظام",light:"فاتح",dark:"داكن",changePw:"تغيير كلمة المرور",current:"كلمة المرور الحالية",newPw:"كلمة مرور جديدة (10 أحرف على الأقل)",save:"حفظ",saved:"تم الحفظ",export:"تصدير بياناتي (JSON)",later:"لم يُبنَ بعد: المعرفة، الذاكرة، البحث، النماذج، مركز المطورين.",
-  bad_credentials:"البريد أو كلمة المرور غير صحيحة.",rate_limited:"محاولات كثيرة. انتظر ثم أعد المحاولة.",weak_password:"كلمة المرور بين 10 و72 حرفاً.",invalid_email:"بريد غير صالح.",invalid_name:"اسم غير صالح.",email_taken:"البريد مسجل بالفعل.",invalid_message:"الرسالة فارغة أو أطول من 8000 حرف.",no_provider:"لا يوجد مزوّد مُعدّ. أضفه في app/config.php.",bad_csrf:"انتهت الجلسة. أعد تحميل الصفحة.",unauthenticated:"سجّل الدخول مرة أخرى.",generic:"حدث خطأ ما."}
+  bad_credentials:"البريد أو كلمة المرور غير صحيحة.",rate_limited:"محاولات كثيرة. انتظر ثم أعد المحاولة.",weak_password:"كلمة المرور بين 10 و72 حرفاً.",invalid_email:"بريد غير صالح.",invalid_name:"اسم غير صالح.",email_taken:"البريد مسجل بالفعل.",invalid_message:"الرسالة فارغة أو أطول من 8000 حرف.",no_provider:"لا يوجد مزوّد مُعدّ. اضبطه في أسرار Supabase Edge Function.",bad_csrf:"انتهت الجلسة. أعد تحميل الصفحة.",unauthenticated:"سجّل الدخول مرة أخرى.",generic:"حدث خطأ ما."}
 };
 
 Object.assign(STRINGS.en, {"newChat": "New chat", "dashboard": "Dashboard", "menu": "Menu", "today_g": "Today", "earlier": "Earlier", "rename": "Rename", "renameAsk": "New title", "regenerate": "Regenerate", "privacyTitle": "Privacy", "start": "Start chatting", "heroTitle": "Intelligence That Grows With You.", "heroSub": "Ask in Arabic or English. Your conversations are saved to your account.", "f1t": "Arabic and English", "f1": "Switch the interface and write in either language.", "f2t": "Your history", "f2": "Search, rename and delete your conversations.", "f3t": "Your data", "f3": "Export it any time, or delete your account.", "closed": "New accounts are closed right now.", "accept": "I am 18 or older and I accept the privacy notice.", "must_accept": "You need to confirm your age and accept the privacy notice.", "user_limit": "You reached today's message limit. It resets at midnight UTC.", "busy": "The AI service is busy. Try again in a moment.", "invalid_title": "Enter a title up to 200 characters.", "nothing_to_retry": "There is nothing to retry.", "publicAccess": "Public access", "allowReg": "Anyone can create an account", "userLimit": "Messages per member per day", "siteLimit": "AI requests per day for the whole site", "members": "Member accounts", "publicWarn": "Check each AI provider's terms before opening. Google's Gemini API terms require users to be 18+, restrict consumer use, and require paid service for users in the EEA, Switzerland and the UK.", "deleteAccount": "Delete account", "deleteHint": "This permanently deletes your account and conversations.", "back": "Back", "p1h": "What is stored", "pv1": "Your name, email, a hashed password, your conversations, usage records, and the IP address of security events such as sign-ins.", "p2h": "Who receives your messages", "pv2": "Each message and recent history from that conversation are sent to the AI provider the site uses, such as Google Gemini or Groq. On free plans a provider may use this content to improve its products, and people may review it. Do not send sensitive or personal information.", "p3h": "Who can see it", "pv3": "Other members cannot see your conversations. The site owner has access to the database and the hosting company stores it.", "p4h": "Your controls", "pv4": "Export or delete your conversations at any time. Members can delete their account in Settings. AI answers can be wrong; check important facts.", "yourLimit": "Your messages today", "disclaimer": "AI can make mistakes. Don't share sensitive information."});
@@ -16,4 +16,102 @@ Object.assign(STRINGS.ar, {profile: "الملف الشخصي", tab_account: "ا�
 Object.assign(STRINGS.en, {registration_closed: "New accounts are closed right now. The owner can open them in Settings > Site admin."});
 Object.assign(STRINGS.ar, {registration_closed: "التسجيل الجديد مغلق حالياً. يمكن للمالك فتحه من الإعدادات ← إدارة الموقع."});
 Object.assign(STRINGS.en, {confirm_email: "Check your email to confirm your account, then sign in.", email_unconfirmed: "Confirm your email first, then sign in.", network: "No connection. Check your internet and try again.", keysNote: "AI provider keys and models are stored as Supabase secrets, not in this page.", no_provider: "No AI provider is configured yet. The owner needs to add the secrets in Supabase.", deleteHint: "This permanently deletes your NEXA conversations and profile."});
+Object.assign(STRINGS.en, {workspace: "Workspace"});
+Object.assign(STRINGS.ar, {workspace: "مساحة العمل"});
+Object.assign(STRINGS.en, {
+  chatGreeting: "Welcome back, {name}",
+  customInstructions: "Custom instructions",
+  customInstructionsHint: "Applied to all new and existing conversations.",
+  instructions: "Instructions",
+  personalPreferences: "Personal preferences",
+  personalPreferencesHint: "Control memory and response preferences.",
+  preferredLanguage: "Preferred language",
+  responseStyle: "Response style",
+  enableMemory: "Enable memory",
+  dailyUsage: "Daily AI usage",
+  roleOwner: "Owner",
+  roleMember: "Member",
+  auto: "Auto",
+  english: "English",
+  arabic: "Arabic",
+  concise: "Concise",
+  balanced: "Balanced",
+  detailed: "Detailed"
+});
+Object.assign(STRINGS.ar, {
+  chatGreeting: "أهلاً بعودتك، {name}",
+  customInstructions: "تعليمات مخصصة",
+  customInstructionsHint: "تُطبّق على المحادثات الجديدة والحالية.",
+  instructions: "التعليمات",
+  personalPreferences: "التفضيلات الشخصية",
+  personalPreferencesHint: "تحكّم في الذاكرة وأسلوب الرد.",
+  preferredLanguage: "اللغة المفضلة",
+  responseStyle: "أسلوب الرد",
+  enableMemory: "تفعيل الذاكرة",
+  dailyUsage: "استخدام الذكاء اليومي",
+  roleOwner: "المالك",
+  roleMember: "عضو",
+  auto: "تلقائي",
+  english: "الإنجليزية",
+  arabic: "العربية",
+  concise: "موجز",
+  balanced: "متوازن",
+  detailed: "مفصّل"
+});
+Object.assign(STRINGS.en, {
+  agent: "Agent",
+  agent_general: "General",
+  agent_researcher: "Research analyst",
+  agent_coder: "Coding assistant",
+  agent_tutor: "Tutor",
+  agent_writer: "Writing assistant",
+  invalid_agent: "That agent is unavailable. Reload the page and try again.",
+  session_required: "Sign in with your account to perform this action."
+});
+Object.assign(STRINGS.ar, {
+  agent: "الوكيل",
+  agent_general: "مساعد عام",
+  agent_researcher: "باحث",
+  agent_coder: "مساعد برمجة",
+  agent_tutor: "معلّم",
+  agent_writer: "مساعد كتابة",
+  invalid_agent: "هذا الوكيل غير متاح. أعد تحميل الصفحة وحاول مجدداً.",
+  session_required: "سجّل الدخول إلى حسابك لتنفيذ هذا الإجراء."
+});
+Object.assign(STRINGS.en, {
+  attachFiles:"Attach files",
+  dropFiles:"Drop files here to upload",
+  uploading:"Uploading",
+  fileReady:"Ready",
+  fileTextUnavailable:"Uploaded; text extraction unavailable",
+  analyzeFiles:"Please analyze the attached file(s).",
+  waitForUploads:"Wait for the file upload to finish before sending.",
+  uploadFailed:"Upload failed",
+  fileTooLarge:"Each file must be 20 MB or smaller.",
+  removeFile:"Remove file",
+  upload_failed:"Upload failed. Check your connection and retry.",
+  invalid_request:"That file is not supported or is invalid.",
+  upload_not_found:"The uploaded file could not be verified. Please retry.",
+  file_not_found:"One of the attached files is no longer available. Reattach it and try again.",
+  file_parse_failed:"The file uploaded, but its text could not be read.",
+  server_error:"The server could not save this file. Please retry."
+});
+Object.assign(STRINGS.ar, {
+  attachFiles:"إرفاق ملفات",
+  dropFiles:"أفلت الملفات هنا لرفعها",
+  uploading:"جارٍ الرفع",
+  fileReady:"جاهز",
+  fileTextUnavailable:"تم الرفع؛ تعذّر استخراج النص",
+  analyzeFiles:"يرجى تحليل الملف أو الملفات المرفقة.",
+  waitForUploads:"انتظر اكتمال رفع الملف قبل الإرسال.",
+  uploadFailed:"فشل الرفع",
+  fileTooLarge:"يجب ألا يتجاوز حجم الملف 20 ميغابايت.",
+  removeFile:"إزالة الملف",
+  upload_failed:"فشل رفع الملف. تحقق من الاتصال وحاول مجدداً.",
+  invalid_request:"نوع الملف غير مدعوم أو أن الملف غير صالح.",
+  upload_not_found:"تعذر التحقق من الملف المرفوع. حاول مجدداً.",
+  file_not_found:"أحد الملفات المرفقة لم يعد متاحاً. أعد إرفاقه وحاول مرة أخرى.",
+  file_parse_failed:"تم رفع الملف لكن تعذرت قراءة النص منه.",
+  server_error:"تعذر على الخادم حفظ الملف. حاول مجدداً."
+});
 Object.assign(STRINGS.ar, {confirm_email: "تفقّد بريدك لتأكيد الحساب ثم سجّل الدخول.", email_unconfirmed: "أكّد بريدك الإلكتروني أولاً ثم سجّل الدخول.", network: "لا يوجد اتصال. تحقق من الإنترنت وحاول مجدداً.", keysNote: "مفاتيح مزوّد الذكاء والموديل محفوظة كأسرار في Supabase وليست في هذه الصفحة.", no_provider: "لم يُعدّ مزوّد الذكاء بعد. على المالك إضافة الأسرار في Supabase.", deleteHint: "يحذف محادثاتك وملفك في NEXA نهائياً."});

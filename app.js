@@ -119,9 +119,10 @@ async function route() {
     if (id !== routeId) return;
     document.body.classList.remove("drawer-open");
     const page = location.hash.slice(1);
+    if (page.startsWith("share-")) return sharedView(page.slice(6));
     if (page === "privacy") return privacyView();
     if (!S.user) return page === "login" ? authView("login") : page === "register" ? authView("register") : landingView();
-    await shell({dashboard: "dashboard", settings: "settings"}[page] || "chat", id);
+    await shell({dashboard: "dashboard", settings: "settings", workspace: "workspace"}[page] || "chat", id);
   } catch (e) { $app.replaceChildren(el("main", {className: "narrow"}, el("p", {className: "error"}, errText(e)), el("button", {type: "button", className: "primary", onclick: route}, t("reload")))); }
 }
 
@@ -158,6 +159,14 @@ function landingView() {
     el("div", {className: "features"}, [1, 2, 3].map(n => el("div", {}, el("h2", {}, t(`f${n}t`)), el("p", {className: "muted"}, t("f" + n))))),
     el("footer", {}, el("a", {href: "#privacy"}, t("privacyTitle")), el("small", {className: "muted"}, t("disclaimer")))));
 }
+async function sharedView(token) {
+  let data;
+  try { data = await api("shared", {}, "&token=" + encodeURIComponent(token)); }
+  catch { $app.replaceChildren(el("main",{className:"narrow"},el("h1",{},"Shared conversation unavailable"))); return; }
+  const view = el("main",{className:"document"}, el("div",{className:"top"},brand("#")), el("h1",{dir:"auto"},data.conversation?.title || "Shared conversation"));
+  (data.messages || []).forEach(m => view.append(el("article",{className:m.role},markdown(m.content))));
+  $app.replaceChildren(view);
+}
 function privacyView() {
   $app.replaceChildren(el("main", {className: "document"}, el("div", {className: "top"}, brand("#"), el("div", {className: "actions"}, langSelect(), themeBtn())),
     el("h1", {}, t("privacyTitle")), [1, 2, 3, 4].map(n => [el("h2", {}, t(`p${n}h`)), el("p", {}, t("pv" + n))]), el("p", {}, el("a", {href: "#"}, t("back")))));
@@ -185,13 +194,13 @@ async function shell(page, id) {
   };
   const close = () => document.body.classList.remove("drawer-open");
   const navLink = (p, ic, label) => el("a", {href: "#" + p, className: "navitem" + (p === page ? " on" : ""), onclick: close}, icon(ic), el("span", {}, t(label)));
-  const newChat = () => { if (busy) return; current = 0; close(); go("#chat"); };
+  const newChat = () => { if (busy) return; current = 0; store.set("nexa_project_id",""); store.set("nexa_temporary",""); close(); go("#chat"); };
   const side = el("aside", {id: "side"},
     el("div", {className: "side-head"}, brand("#chat"), iconBtn("menu", t("menu"), toggle)),
     el("button", {type: "button", className: "new", onclick: newChat}, icon("plus"), t("newChat")),
     search, history,
     el("a", {href: "#settings", className: "me", onclick: close}, el("span", {className: "av"}, [...S.user.name.trim()][0]?.toUpperCase() || "?"), el("span", {className: "who"}, el("b", {dir: "auto"}, S.user.name), el("small", {className: "muted", dir: "ltr"}, S.user.email))),
-    el("nav", {}, navLink("dashboard", "dash", "dashboard"), navLink("settings", "settings", "settings"), navLink("privacy", "shield", "privacyTitle"),
+    el("nav", {}, navLink("dashboard", "dash", "dashboard"), navLink("workspace", "star", "workspace"), navLink("settings", "settings", "settings"), navLink("privacy", "shield", "privacyTitle"),
       el("button", {type: "button", className: "navitem out", onclick: async () => { await api("logout", {}); current = 0; pending = ""; go("#"); }}, icon("logout"), el("span", {}, t("logout")))));
   const root = el("div", {className: "shell" + (collapsed ? " collapsed" : "")}, side, el("div", {className: "scrim", onclick: close}),
     el("div", {className: "pane"}, el("header", {className: "bar"}, iconBtn("menu", t("menu"), toggle, "opener"), title, themeBtn(), iconBtn("plus", t("newChat"), newChat, "barnew")), main));
@@ -213,6 +222,7 @@ async function shell(page, id) {
   if (id !== routeId) return;
   if (page === "chat") await chatView(main, loadList);
   else if (page === "dashboard") dashboardView(main);
+  else if (page === "workspace") workspaceView(main);
   else settingsView(main);
 }
 
@@ -231,7 +241,111 @@ function dashboardView(main) {
 async function chatView(main, loadList) {
   const log = el("div", {className: "log", "aria-live": "polite"}), msg = el("p", {className: "error", role: "alert"});
   const c = composer("type", () => send({}));
-  const chat = el("div", {className: "chat"}, log, el("div", {className: "dock"}, msg, c.node, el("small", {className: "muted"}, S.provider.configured ? t("disclaimer") : t("no_provider"))));
+  let activeAbort = null;
+  let attachedFileIds = [];
+  let attachedFiles = [];
+  let uploadsInProgress = 0;
+  let selectedModel = "";
+  let selectedMode = "chat";
+  const agentOptions = [
+    ["general", "agent_general"],
+    ["researcher", "agent_researcher"],
+    ["coder", "agent_coder"],
+    ["tutor", "agent_tutor"],
+    ["writer", "agent_writer"]
+  ];
+  const savedAgent = store.get("nexa_agent", "general");
+  let selectedAgent = agentOptions.some(([value]) => value === savedAgent) ? savedAgent : "general";
+  const agentSelect = el("select", {
+    "aria-label": t("agent"),
+    title: t("agent"),
+    onchange: e => { selectedAgent = e.target.value; store.set("nexa_agent", selectedAgent); }
+  }, agentOptions.map(([value, label]) => el("option", {value, selected: value === selectedAgent}, t(label))));
+  const modelSelect = el("select", {"aria-label": "Model", onchange: e => { selectedModel = e.target.value; }},
+    [["", "Default"], ...(S.provider.models || []).map(m => [m, m])].map(([v,n]) => el("option", {value:v}, n)));
+  const modeSelect = el("select", {"aria-label": "Mode", onchange: e => { selectedMode = e.target.value; }},
+    [["chat","Chat"],["research","Research"],["code","Code"]].map(([v,n]) => el("option", {value:v}, n)));
+  const fileInput = el("input", {type:"file", multiple:true, accept:".txt,.md,.csv,.json,.html,.pdf,.docx,.xlsx,.png,.jpg,.jpeg,.webp", "aria-label":t("attachFiles")});
+  const fileTray = el("div", {className:"file-tray", "aria-live":"polite"});
+  const formatSize = size => size < 1024 * 1024 ? `${Math.max(1,Math.round(size/1024))} KB` : `${(size/1024/1024).toFixed(1)} MB`;
+  async function uploadFiles(files) {
+    for (const file of files) {
+      if (file.size > 20 * 1024 * 1024) { toast(t("fileTooLarge"), "err"); continue; }
+      const progress = el("span", {className:"file-progress-value"});
+      const status = el("small", {className:"file-status"}, t("uploading"));
+      const remove = el("button", {type:"button",className:"file-remove","aria-label":t("removeFile"),disabled:true,textContent:"×"});
+      const chip = el("div",{className:"file-chip"},el("span",{className:"file-name",title:file.name},file.name),el("span",{className:"file-size"},formatSize(file.size)),status,el("span",{className:"file-progress"},progress),remove);
+      const entry = {id:null, chip, remove};
+      remove.addEventListener("click", async () => {
+        remove.disabled = true;
+        try {
+          if (entry.id) await api("files",{action:"delete",id:entry.id});
+          attachedFiles = attachedFiles.filter(item => item !== entry);
+          attachedFileIds = attachedFileIds.filter(id => id !== entry.id);
+          chip.remove();
+        } catch (error) {
+          remove.disabled = false;
+          toast(errText(error),"err");
+        }
+      });
+      attachedFiles.push(entry);
+      fileTray.append(chip);
+      uploadsInProgress++;
+      if (!busy) c.button.disabled = true;
+      try {
+        const uploaded = await api("upload", {
+          file,
+          conversation_id:current || null,
+          onProgress:percent => { progress.style.width = `${percent}%`; status.textContent = `${percent}%`; }
+        });
+        entry.id = uploaded.item?.id || null;
+        if (entry.id) attachedFileIds.push(entry.id);
+        status.textContent = uploaded.extraction_error ? t("fileTextUnavailable") : t("fileReady");
+        status.classList.add(uploaded.extraction_error ? "warning" : "ready");
+        remove.disabled = false;
+      } catch (error) {
+        status.textContent = t("uploadFailed");
+        status.classList.add("failed");
+        remove.disabled = false;
+        remove.setAttribute("aria-label",t("removeFile"));
+        toast(errText(error),"err");
+      } finally {
+        uploadsInProgress--;
+        if (!busy) c.button.disabled = uploadsInProgress > 0;
+      }
+    }
+  }
+  fileInput.addEventListener("change", async () => {
+    const files = Array.from(fileInput.files || []);
+    fileInput.value = "";
+    await uploadFiles(files);
+  });
+  const voiceBtn = el("button", {type:"button", className:"iconbtn", title:"Voice input", "aria-label":"Voice input", onclick: () => {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) { toast("Voice input is not supported by this browser", "err"); return; }
+    const recognition = new SpeechRecognition();
+    recognition.lang = lang === "ar" ? "ar-SA" : "en-US";
+    recognition.interimResults = false;
+    recognition.onresult = event => { c.set(event.results[0][0].transcript); c.box.focus(); };
+    recognition.onerror = () => toast("Voice input failed", "err");
+    recognition.start();
+  }}, icon("send"));
+  const speakBtn = el("button", {type:"button", className:"iconbtn", title:"Read latest response", "aria-label":"Read latest response", onclick: () => {
+    if (!("speechSynthesis" in window)) { toast("Text-to-speech is not supported by this browser", "err"); return; }
+    const assistantArticles = log.querySelectorAll("article.assistant");
+    const latest = assistantArticles[assistantArticles.length - 1];
+    if (!latest) { toast("No response to read", "err"); return; }
+    speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(latest.textContent || "");
+    utterance.lang = lang === "ar" ? "ar-SA" : "en-US";
+    speechSynthesis.speak(utterance);
+  }}, icon("star"));
+  const controls = el("div", {className: "chat-controls"}, agentSelect, modeSelect, modelSelect, voiceBtn, speakBtn, el("label", {className:"attach", title:t("attachFiles"), "aria-label":t("attachFiles")}, icon("plus"), el("span", {className:"sr-only"}, t("attachFiles")), fileInput));
+  const dropHint = el("div",{className:"drop-hint","aria-hidden":"true"},t("dropFiles"));
+  const chat = el("div", {className: "chat"}, log, el("div", {className: "dock"}, msg, fileTray, controls, c.node, el("small", {className: "muted"}, S.provider.configured ? t("disclaimer") : t("no_provider"))),dropHint);
+  chat.addEventListener("dragover",event=>{event.preventDefault();chat.classList.add("dragover");});
+  chat.addEventListener("dragleave",event=>{if(!chat.contains(event.relatedTarget))chat.classList.remove("dragover");});
+  chat.addEventListener("drop",event=>{event.preventDefault();chat.classList.remove("dragover");uploadFiles(Array.from(event.dataTransfer?.files||[]));});
   main.append(chat);
   async function loadLog() {
     const items = current ? (await api("messages", undefined, "&id=" + current)).items : [];
@@ -241,29 +355,146 @@ async function chatView(main, loadList) {
         m.role === "user" ? iconBtn("edit", t("edit"), () => { c.set(m.content); c.box.focus(); }) : null,
         m.role === "assistant" && i === items.length - 1 ? iconBtn("redo", t("regenerate"), () => send({regenerate: true})) : null,
         m.model && S.user.role === "owner" ? el("small", {className: "muted", dir: "ltr"}, m.model) : null))));
-    if (!items.length) log.append(el("div", {className: "empty"}, mark("large"), el("h1", {}, t("emptyTitle"))));
+    if (!items.length) log.append(el("div", {className: "empty"},
+      mark("large"),
+      el("h1", {dir:"auto"}, t("chatGreeting").replace("{name}", S.user.name)),
+      el("p", {className:"muted"}, t("emptyTitle"))));
     chat.querySelector(".chips")?.remove();
-    if (!items.length) c.node.after(el("div", {className: "chips"}, [1, 2, 3].map(n => el("button", {type: "button", onclick: () => { c.set(t("p" + n)); c.box.focus(); }}, t("s" + n)))));
+    if (!items.length) controls.before(el("div", {className: "chips"}, [1, 2, 3].map(n => el("button", {type: "button", onclick: () => { c.set(t("p" + n)); c.box.focus(); }}, t("s" + n)))));
     if (items.length && items[items.length - 1].role === "user" && !busy) log.append(el("button", {type: "button", className: "retry", onclick: () => send({retry: true})}, icon("redo"), t("retry")));
     log.scrollTop = log.scrollHeight;
   }
   async function send(flags) {
     const again = flags.retry || flags.regenerate, text = c.box.value.trim();
-    if (busy || (!again && !text)) return;
+    if (busy && activeAbort) { activeAbort.abort(); return; }
+    if (busy) return;
+    if (uploadsInProgress) { msg.textContent = t("waitForUploads"); return; }
+    const content = text || (attachedFileIds.length ? t("analyzeFiles") : "");
+    if (!again && !content) return;
+    activeAbort = new AbortController();
     busy = true; c.button.disabled = true; msg.textContent = "";
     chat.classList.remove("fresh");
     log.querySelectorAll(":scope > button, :scope > .empty").forEach(b => b.remove());
     chat.querySelector(".chips")?.remove();
-    if (!again) log.append(el("article", {className: "user"}, markdown(text)));
+    if (!again) log.append(el("article", {className: "user"}, markdown(content)));
     log.append(el("p", {className: "thinking muted", role: "status"}, el("span", {className: "dots"}, el("i"), el("i"), el("i")), t("thinking"))); log.scrollTop = log.scrollHeight;
-    try { const r = await api("send", {...flags, content: again ? "" : text, conversation_id: current}); current = r.conversation_id; if (!again) c.set(""); }
-    catch (e) { msg.textContent = errText(e); if (e.data?.conversation_id) { current = e.data.conversation_id; if (!again) c.set(""); } }
-    busy = false; c.button.disabled = false;
+    const thinking = log.lastElementChild;
+    const assistant = el("article", {className: "assistant"}, mark("avatar"));
+    const assistantMd = el("div", {className: "md"});
+    assistant.append(assistantMd);
+    let streamed = "";
+    try {
+      const temporary = store.get("nexa_temporary", "") === "1";
+      const stream = await api("stream", {...flags, content: again ? "" : content, conversation_id: current, temporary, model: selectedModel, mode: selectedMode, agent_id: selectedAgent, file_ids: attachedFileIds, custom_instruction: store.get("nexa_custom_instructions", ""), project_id: Number(store.get("nexa_project_id","")) || null, signal: activeAbort.signal});
+      thinking?.remove();
+      log.append(assistant);
+      c.button.disabled = false;
+      c.button.title = "Stop";
+      c.button.setAttribute("aria-label", "Stop");
+      const reader = stream.response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (true) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, {stream: true});
+        const blocks = buffer.split("\n\n");
+        buffer = blocks.pop() || "";
+        for (const block of blocks) {
+          const eventLine = block.split("\n").find(l => l.startsWith("event: "));
+          const dataLine = block.split("\n").find(l => l.startsWith("data: "));
+          if (!dataLine) continue;
+          const event = eventLine?.slice(7) || "message";
+          let data;
+          try { data = JSON.parse(dataLine.slice(6)); } catch { continue; }
+          if (event === "delta") {
+            streamed += data.text || "";
+            assistantMd.replaceChildren(markdown(streamed));
+            log.scrollTop = log.scrollHeight;
+          } else if (event === "done") {
+            current = data.conversation_id;
+          } else if (event === "error") {
+            msg.textContent = errText({code: data.code});
+          }
+        }
+      }
+      if (!again) c.set("");
+      if (temporary) store.set("nexa_temporary", "");
+      attachedFileIds = [];
+    } catch (e) {
+      thinking?.remove();
+      if (e.name === "AbortError") {
+        if (streamed) {
+          assistantMd.replaceChildren(markdown(streamed));
+          log.append(assistant);
+        }
+      } else {
+        msg.textContent = errText(e);
+      }
+      if (!again) c.set("");
+    }
+    activeAbort = null;
+    busy = false; c.button.disabled = uploadsInProgress > 0;
+    c.button.title = t("send");
+    c.button.setAttribute("aria-label", t("send"));
     if (!chat.isConnected) return;
     await Promise.all([loadList(), loadLog()]);
   }
   await loadLog();
   if (pending) { c.set(pending); pending = ""; await send({}); }
+}
+
+async function workspaceView(main) {
+  const page = el("div", {className: "page"});
+  let tab = "projects";
+  const tabs = el("div", {className: "tabs"});
+  const body = el("div", {className: "tabpanel"});
+
+  async function show() {
+    tabs.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+    body.replaceChildren();
+    if (tab === "projects") {
+      const list = await api("projects");
+      const formNode = form([input("Project name", "name", "text", {maxLength: 100}), input("Description", "description", "text"), el("label", {}, "Instructions", el("textarea", {name: "instructions", rows: 5}))], "save",
+        async d => { await api("projects", {action: "create", name: d.name, description: d.description, instructions: d.instructions}); await show(); });
+      body.append(group("Projects", formNode));
+      list.items.forEach(p => body.append(el("div", {className: "group"},
+        el("h2", {}, p.name),
+        el("p", {className: "muted"}, p.description),
+        el("button", {type: "button", onclick: async () => {
+          store.set("nexa_project_id", String(p.id));
+          current = 0;
+          go("#chat");
+        }}, "Open project"),
+        el("button", {type: "button", onclick: async () => { if (confirm("Delete this project?")) { await api("projects", {action: "delete", id: p.id}); await show(); } }}, "Delete"))));
+    }
+    if (tab === "memory") {
+      const list = await api("memory");
+      body.append(group("Memory", form([el("label", {}, "Remember", el("textarea", {name: "content", rows: 3, maxLength: 4000}))], "save",
+        async d => { await api("memory", {action: "create", content: d.content}); await show(); })));
+      body.append(el("button",{type:"button",className:"button",onclick:async()=>{if(confirm("Clear all memory?")){await api("memory",{action:"clear"});await show();}}},"Clear memory"));
+      list.items.forEach(m => body.append(el("div", {className: "group"}, el("p", {}, m.content),
+        el("button", {type: "button", onclick: async () => { await api("memory", {action: "delete", id: m.id}); await show(); }}, "Forget"))));
+    }
+    if (tab === "prompts") {
+      const list = await api("prompts");
+      body.append(group("Prompt library", form([input("Title", "title", "text", {maxLength: 120}), el("label", {}, "Prompt", el("textarea", {name: "prompt", rows: 5, maxLength: 16000}) )], "save",
+        async d => { await api("prompts", {action: "create", title: d.title, prompt: d.prompt}); await show(); })));
+      list.items.forEach(p => body.append(el("div", {className: "group"}, el("h2", {}, p.title),
+        el("p", {className: "muted"}, p.prompt),
+        el("button", {type: "button", onclick: () => { pending = p.prompt; go("#chat"); }}, "Use prompt"),
+        el("button", {type: "button", onclick: async () => { await api("prompts", {action: "delete", id: p.id}); await show(); }}, "Delete"))));
+    }
+    if (tab === "temporary") {
+      body.append(group("Temporary chat", el("p", {className: "muted"}, "A temporary conversation is not included in normal history and can be deleted from data controls."),
+        el("button", {type: "button", className: "primary", onclick: () => { current = 0; store.set("nexa_temporary", "1"); go("#chat"); }}, "Start temporary chat")));
+    }
+  }
+  [["projects","Projects"],["memory","Memory"],["prompts","Prompt library"],["temporary","Temporary chat"]].forEach(([key,label]) =>
+    tabs.append(el("button", {type: "button", "data-tab": key, onclick: () => { tab = key; show(); }}, label)));
+  show();
+  page.append(el("h1", {}, "NEXA workspace"), tabs, body);
+  main.append(page);
 }
 
 function fallbackForm(group) {
@@ -284,10 +515,45 @@ let stab = "account";
 function settingsView(main) {
   const owner = S.user.role === "owner";
   const group = (title, ...kids) => el("div", {className: "group"}, el("h2", {}, t(title)), el("div", {className: "stack"}, kids));
+  const accountSummary = () => {
+    const used = Math.max(0, Number(S.stats.requests_today || 0) - Number(S.stats.errors_today || 0));
+    const limit = Math.max(0, Number(S.provider.daily_limit || S.stats.user_daily_limit || 0));
+    const percent = limit ? Math.min(100, Math.round(used / limit * 100)) : 0;
+    const meter = el("div", {
+      className: "usage-ring",
+      role: "progressbar",
+      "aria-label": t("dailyUsage"),
+      "aria-valuemin": "0",
+      "aria-valuemax": String(limit),
+      "aria-valuenow": String(Math.min(used, limit)),
+      "aria-valuetext": `${used} / ${limit}`
+    }, el("span", {}, el("b", {}, String(used)), el("small", {}, `/ ${limit}`)));
+    meter.style.setProperty("--usage", `${percent}%`);
+    return el("section", {className: "account-summary", "aria-label": t("profile")},
+      el("div", {className: "account-identity"},
+        el("span", {className: "account-avatar", "aria-hidden": "true"}, [...S.user.name.trim()][0]?.toUpperCase() || "?"),
+        el("div", {className: "account-details"},
+          el("h2", {dir: "auto"}, S.user.name),
+          el("p", {dir: "ltr"}, S.user.email),
+          el("span", {className: "role-pill"}, t(owner ? "roleOwner" : "roleMember"))),
+        meter),
+      el("dl", {className: "account-stats"},
+        el("div", {}, el("dt", {}, t("conversations")), el("dd", {}, String(S.stats.conversations))),
+        el("div", {}, el("dt", {}, t("messages")), el("dd", {}, String(S.stats.messages)))));
+  };
   const panels = {
     account: () => [
+      accountSummary(),
       group("profile", form([input("name", "name", "text", {value: S.user.name, autocomplete: "name", maxLength: 100}), el("label", {}, t("email"), el("input", {value: S.user.email, disabled: true, dir: "ltr"}))], "save",
         async d => { await api("update_profile", d); await refresh(); toast(t("saved")); })),
+      group("customInstructions", el("p", {className:"muted"}, t("customInstructionsHint")),
+        form([el("label", {}, t("instructions"), el("textarea", {name:"instructions", rows:5, maxLength:4000, value:store.get("nexa_custom_instructions","")}))], "save",
+          async d => { store.set("nexa_custom_instructions", d.instructions || ""); toast(t("saved")); })),
+      group("personalPreferences", el("p",{className:"muted"},t("personalPreferencesHint")),
+        form([el("label",{},t("preferredLanguage"),el("select",{name:"preferred_language"},el("option",{value:"auto"},t("auto")),el("option",{value:"en"},t("english")),el("option",{value:"ar"},t("arabic")))),
+          el("label",{},t("responseStyle"),el("select",{name:"response_style"},el("option",{value:"concise"},t("concise")),el("option",{value:"balanced",selected:true},t("balanced")),el("option",{value:"detailed"},t("detailed")))),
+          checkbox("enableMemory","memory_enabled",true,false)],"save",
+          async d => { await api("preferences",{action:"save",preferred_language:d.preferred_language,response_style:d.response_style,memory_enabled:d.memory_enabled==="yes"});toast(t("saved")); })),
       group("changePw", form([passwordField("current", "current", {autocomplete: "current-password"}), passwordField("newPw", "new", {autocomplete: "new-password"}, true)], "save",
         async (d, msg, f) => { await api("change_password", d); f.reset(); toast(t("saved")); }))],
     appearance: () => [group("appearance",
@@ -295,6 +561,19 @@ function settingsView(main) {
       el("div", {className: "field"}, el("span", {}, t("theme")), segmented([["system", t("system"), "monitor"], ["light", t("light"), "sun"], ["dark", t("dark"), "theme"]], theme, v => { theme = v; store.set("theme", v); swap(applyPrefs); })))],
     data: () => [
       group("data", el("p", {className: "muted"}, t("privacy")), el("button", {type: "button", className: "button", onclick: () => exportData().catch(e => toast(errText(e), "err"))}, t("export")), el("a", {href: "#privacy"}, t("privacyTitle"))),
+      group("Share conversation", el("p", {className: "muted"}, "Create a public link for the currently open conversation."),
+        el("button", {type:"button", onclick: async () => {
+          if (!current) { toast("Open a conversation first", "err"); return; }
+          const created = await api("shares", {action:"create", conversation_id:current});
+          const link = location.origin + location.pathname + "#share-" + created.item.token;
+          await navigator.clipboard?.writeText(link).catch(() => {});
+          toast("Share link copied");
+        }}, "Create share link")),
+      group("Developer API", el("p", {className:"muted"},"Generate an API key for authenticated API access."),
+        form([input("Key name","name","text",{maxLength:100})],"save", async d => {
+          const created = await api("api_keys",{action:"create",name:d.name});
+          prompt("Developer API key (copy it now)", created.key);
+        })),
       owner ? null : group("deleteAccount", el("p", {className: "muted"}, t("deleteHint")), form([passwordField("current", "current", {autocomplete: "current-password"})], "deleteAccount",
         async d => { if (!confirm(t("deleteHint"))) return; await api("delete_account", d); current = 0; go("#"); }))],
     admin: () => [siteForm(group), el("p", {className: "muted"}, t("keysNote"))],
@@ -313,4 +592,7 @@ function settingsView(main) {
 
 window.addEventListener("hashchange", route);
 window.addEventListener("keydown", e => { if (e.key === "Escape") document.body.classList.remove("drawer-open"); });
+if ("serviceWorker" in navigator && location.protocol !== "file:") {
+  navigator.serviceWorker.register("./sw.js").catch(() => {});
+}
 route();

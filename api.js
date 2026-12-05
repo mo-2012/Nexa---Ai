@@ -19,6 +19,15 @@ const ok = (r) => { if (r.error) throw mapErr(r.error); return r.data; };
 const session = async () => (await SB.auth.getSession()).data.session;
 let provCache = null;
 
+async function sha256Text(text) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+function randomToken(prefix = "nexa") {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  return prefix + "_" + [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
 async function ensureProfile(name) {
   const r = await SB.rpc("nexa_ensure_profile", {p_name: name || ""});
   if (r.error) { await SB.auth.signOut(); throw mapErr(r.error); }
@@ -30,6 +39,71 @@ async function verifyPassword(pw) {
   if (r.error) throw {code: "bad_credentials"};
 }
 function checkPw(pw) { if (pw.length < 10 || pw.length > 72) fail("weak_password"); }
+
+async function streamChat(body) {
+  const s = await session();
+  if (!s) throw {code: "unauthenticated"};
+  const controller = new AbortController();
+  const response = await fetch(`${NEXA_CONFIG.url}/functions/v1/nexa-chat`, {
+    method: "POST",
+    signal: body.signal || controller.signal,
+    headers: {
+      "Authorization": `Bearer ${s.access_token}`,
+      "apikey": NEXA_CONFIG.anonKey,
+      "Content-Type": "application/json",
+      "Accept": "text/event-stream"
+    },
+    body: JSON.stringify({action: "chat", ...body, signal: undefined})
+  });
+  if (!response.ok) {
+    let data = null;
+    try { data = await response.json(); } catch {}
+    throw {code: data?.error?.code || "generic", message: data?.error?.message, data};
+  }
+  if (!response.body) throw {code: "generic"};
+  return {response, controller};
+}
+
+const MIME_BY_EXT = {
+  txt: "text/plain", md: "text/markdown", csv: "text/csv", json: "application/json", html: "text/html",
+  pdf: "application/pdf", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp"
+};
+const SUPPORTED_MIME_TYPES = new Set(Object.values(MIME_BY_EXT));
+const fileMime = file => {
+  const detected = String(file.type || "").split(";")[0].trim().toLowerCase();
+  if (SUPPORTED_MIME_TYPES.has(detected)) return detected;
+  return MIME_BY_EXT[file.name.split(".").pop().toLowerCase()] || "";
+};
+
+async function uploadStorageObject(file, mimeType, path, onProgress) {
+  const s = await session();
+  if (!s) throw {code: "unauthenticated"};
+  const url = `${NEXA_CONFIG.url}/storage/v1/object/nexa-files/${path.split("/").map(encodeURIComponent).join("/")}`;
+  await new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
+    xhr.setRequestHeader("Authorization", `Bearer ${s.access_token}`);
+    xhr.setRequestHeader("apikey", NEXA_CONFIG.anonKey);
+    xhr.setRequestHeader("Content-Type", mimeType);
+    xhr.setRequestHeader("x-upsert", "false");
+    xhr.upload.addEventListener("progress", event => {
+      if (event.lengthComputable && onProgress) onProgress(Math.round(event.loaded / event.total * 100));
+    });
+    xhr.addEventListener("load", () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve();
+      else {
+        let response = {};
+        try { response = JSON.parse(xhr.responseText); } catch {}
+        reject({code: xhr.status === 413 ? "file_too_large" : "upload_failed", message: response.message || response.error || ""});
+      }
+    });
+    xhr.addEventListener("error", () => reject({code: "network"}));
+    xhr.addEventListener("abort", () => reject({code: "upload_cancelled"}));
+    xhr.send(file);
+  });
+}
 
 async function api(action, body = {}, query = "") {
   const q = new URLSearchParams(query);
@@ -48,7 +122,7 @@ async function api(action, body = {}, query = "") {
         out.provider = {configured: true, daily_limit: st.user_daily_limit};
         if (owner) {
           if (!provCache) { try { provCache = (await SB.functions.invoke("nexa-chat", {body: {action: "status"}})).data || {}; } catch { provCache = {}; } }
-          out.provider = {configured: !!provCache.configured, model: provCache.model || "", host: provCache.host || "", daily_limit: st.daily_request_limit, fallback: provCache.fallback || null};
+          out.provider = {configured: !!provCache.configured, model: provCache.model || "", models: provCache.models || (provCache.model ? [provCache.model] : []), host: provCache.host || "", daily_limit: st.daily_request_limit, fallback: provCache.fallback || null};
           out.site = {allow_registration: st.allow_registration, user_daily_limit: st.user_daily_limit, daily_request_limit: st.daily_request_limit, members: st.members};
         }
         return out;
@@ -71,27 +145,163 @@ async function api(action, body = {}, query = "") {
       case "logout": provCache = null; await SB.auth.signOut(); return {ok: true};
       case "conversations": {
         const term = q.get("q") || "", cols = "id,title,updated_at";
-        if (!term) return {items: ok(await SB.from("nexa_conversations").select(cols).order("updated_at", {ascending: false}).limit(100))};
+        if (!term) return {items: ok(await SB.from("nexa_conversations").select(cols).eq("temporary", false).order("updated_at", {ascending: false}).limit(100))};
         const like = "%" + term.replace(/[\\%_]/g, c => "\\" + c) + "%";
-        const byTitle = ok(await SB.from("nexa_conversations").select(cols).ilike("title", like).limit(100));
+        const byTitle = ok(await SB.from("nexa_conversations").select(cols).eq("temporary", false).ilike("title", like).limit(100));
         const hit = ok(await SB.from("nexa_messages").select("conversation_id").ilike("content", like).limit(200));
         const ids = [...new Set(hit.map(h => h.conversation_id))];
-        const byBody = ids.length ? ok(await SB.from("nexa_conversations").select(cols).in("id", ids)) : [];
+        const byBody = ids.length ? ok(await SB.from("nexa_conversations").select(cols).eq("temporary", false).in("id", ids)) : [];
         const map = new Map([...byTitle, ...byBody].map(c => [c.id, c]));
         return {items: [...map.values()].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 100)};
       }
       case "messages": return {items: ok(await SB.from("nexa_messages").select("id,role,content,model,created_at").eq("conversation_id", Number(q.get("id"))).order("id"))};
       case "send": {
-        const r = await SB.functions.invoke("nexa-chat", {body});
+        const r = await SB.functions.invoke("nexa-chat", {body: {action: "chat", ...body}});
         if (!r.error) return r.data;
         let data = null;
         try { data = await r.error.context.json(); } catch {}
         throw {code: data?.error?.code || "generic", message: data?.error?.message, data};
       }
+      case "stream":
+        return await streamChat(body);
+      case "projects": {
+        if (body.action === "create") {
+          return {item: ok(await SB.from("nexa_projects").insert({name: body.name, description: body.description || "", instructions: body.instructions || ""}).select().single())};
+        }
+        if (body.id && body.action === "update") {
+          return {item: ok(await SB.from("nexa_projects").update({
+            name: body.name,
+            description: body.description || "",
+            instructions: body.instructions || "",
+            archived: body.archived === true,
+            updated_at: new Date().toISOString()
+          }).eq("id", body.id).select().single())};
+        }
+        if (body.id && body.action === "delete") { ok(await SB.from("nexa_projects").delete().eq("id", body.id)); return {ok: true}; }
+        return {items: ok(await SB.from("nexa_projects").select("*").order("updated_at", {ascending: false}))};
+      }
+      case "memory": {
+        if (body.action === "create") return {item: ok(await SB.from("nexa_memory").insert({content: body.content, source: body.source || "user"}).select().single())};
+        if (body.action === "update") return {item: ok(await SB.from("nexa_memory").update({content: body.content, updated_at: new Date().toISOString()}).eq("id", body.id).select().single())};
+        if (body.action === "delete") { ok(await SB.from("nexa_memory").delete().eq("id", body.id)); return {ok: true}; }
+        if (body.action === "clear") { const s = await session(); ok(await SB.from("nexa_memory").delete().eq("user_id", s.user.id)); return {ok: true}; }
+        return {items: ok(await SB.from("nexa_memory").select("*").order("updated_at", {ascending: false}))};
+      }
+      case "prompts": {
+        if (body.action === "create") return {item: ok(await SB.from("nexa_prompt_library").insert({title: body.title, prompt: body.prompt, category: body.category || "general"}).select().single())};
+        if (body.action === "update") return {item: ok(await SB.from("nexa_prompt_library").update({title: body.title, prompt: body.prompt, category: body.category || "general"}).eq("id", body.id).select().single())};
+        if (body.action === "delete") { ok(await SB.from("nexa_prompt_library").delete().eq("id", body.id)); return {ok: true}; }
+        return {items: ok(await SB.from("nexa_prompt_library").select("*").order("created_at", {ascending: false}))};
+      }
+      case "files": {
+        if (body.action === "record") {
+          const registered = await SB.functions.invoke("nexa-chat", {body: {
+            action: "register_file",
+            conversation_id: body.conversation_id || null,
+            storage_path: body.storage_path,
+            name: body.name,
+            mime_type: body.mime_type,
+            size_bytes: body.size_bytes
+          }});
+          if (registered.error) throw {code:"upload_failed"};
+          return registered.data;
+        }
+        if (body.action === "delete") {
+          const row = ok(await SB.from("nexa_files").select("storage_path").eq("id", body.id).single());
+          if (row?.storage_path) await SB.storage.from("nexa-files").remove([row.storage_path]);
+          ok(await SB.from("nexa_files").delete().eq("id", body.id));
+          return {ok: true};
+        }
+        let q = SB.from("nexa_files").select("*").order("created_at", {ascending: false}).limit(100);
+        if (body.conversation_id) q = q.eq("conversation_id", body.conversation_id);
+        return {items: ok(await q)};
+      }
+      case "upload": {
+        const file = body.file;
+        if (!(file instanceof File) || !file.name) fail("invalid_request");
+        const allowed = ["text/plain","text/markdown","text/csv","application/json","text/html","application/pdf",
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","image/png","image/jpeg","image/webp"];
+        const mimeType = body.mime_type || fileMime(file);
+        if (!allowed.includes(mimeType) || file.name.length > 255) fail("invalid_request");
+        if (!file.size || file.size > 20 * 1024 * 1024) fail(file.size ? "file_too_large" : "invalid_request");
+        const s = await session();
+        if (!s) fail("unauthenticated");
+        const path = `${s.user.id}/${crypto.randomUUID()}-${file.name.replace(/[^A-Za-z0-9._-]/g, "_")}`;
+        await uploadStorageObject(file, mimeType, path, body.onProgress);
+        const registered = await SB.functions.invoke("nexa-chat", {body: {
+          action: "register_file",
+          name: file.name,
+          mime_type: mimeType,
+          size_bytes: file.size,
+          storage_path: path,
+          conversation_id: body.conversation_id || null
+        }});
+        if (registered.error) {
+          await SB.storage.from("nexa-files").remove([path]);
+          let data = null;
+          try { data = await registered.error.context.json(); } catch {}
+          throw {code: data?.error?.code || "upload_failed", message: data?.error?.message || ""};
+        }
+        return registered.data;
+      }
+      case "shares": {
+        if (body.action === "create") {
+          const token = randomToken("nexashare").slice(0, 128);
+          return {item: ok(await SB.from("nexa_shares").insert({
+            conversation_id: body.conversation_id,
+            token,
+            expires_at: body.expires_at || null
+          }).select().single())};
+        }
+        if (body.action === "delete") { ok(await SB.from("nexa_shares").delete().eq("id", body.id)); return {ok: true}; }
+        return {items: ok(await SB.from("nexa_shares").select("*").order("created_at", {ascending: false}))};
+      }
+      case "shared": {
+        const token = q.get("token") || "";
+        const r = await SB.rpc("nexa_shared_conversation", {p_token: token});
+        if (r.error) throw mapErr(r.error);
+        if (!r.data) fail("not_found");
+        return r.data;
+      }
+      case "api_keys": {
+        if (body.action === "create") {
+          const r = await SB.functions.invoke("nexa-chat", {body:{action:"create_api_key",name:body.name}});
+          if (r.error) throw {code:"server_error"};
+          return r.data;
+        }
+        if (body.action === "revoke") {
+          const r = await SB.functions.invoke("nexa-chat", {body:{action:"revoke_api_key",key_id:body.id}});
+          if (r.error) throw {code:"server_error"};
+          return r.data;
+        }
+        const r = await SB.functions.invoke("nexa-chat", {body:{action:"list_api_keys"}});
+        if (r.error) throw {code:"server_error"};
+        return r.data;
+      }
+      case "preferences": {
+        const s = await session();
+        if (body.action === "save") {
+          const prefs = {
+            preferred_language: ["auto","en","ar"].includes(body.preferred_language) ? body.preferred_language : "auto",
+            response_style: ["concise","balanced","detailed"].includes(body.response_style) ? body.response_style : "balanced",
+            memory_enabled: body.memory_enabled !== false,
+            updated_at: new Date().toISOString()
+          };
+          return {item: ok(await SB.from("nexa_preferences").upsert({user_id:s.user.id,...prefs}).select().single())};
+        }
+        return {item: ok(await SB.from("nexa_preferences").select("*").eq("user_id",s.user.id).maybeSingle())};
+      }
       case "rename_conversation": {
         const title = String(body.title || "").replace(/\s+/g, " ").trim();
         if (!title || title.length > 200) fail("invalid_title");
         ok(await SB.from("nexa_conversations").update({title}).eq("id", body.id)); return {ok: true};
+      }
+      case "conversation_settings": {
+        const patch = {};
+        if (typeof body.favorite === "boolean") patch.favorite = body.favorite;
+        if (typeof body.archived === "boolean") patch.archived = body.archived;
+        ok(await SB.from("nexa_conversations").update(patch).eq("id", body.id)); return {ok:true};
       }
       case "delete_conversation": ok(await SB.from("nexa_conversations").delete().eq("id", body.id)); return {ok: true};
       case "update_profile": {
@@ -107,7 +317,9 @@ async function api(action, body = {}, query = "") {
         ok(await SB.rpc("nexa_save_settings", {p_allow: body.allow_registration === "yes", p_user: Number(body.user_daily_limit), p_site: Number(body.daily_request_limit)})); return {ok: true};
       case "delete_account":
         await verifyPassword(String(body.current || ""));
-        ok(await SB.rpc("nexa_delete_account")); await SB.auth.signOut(); return {ok: true};
+        const r = await SB.functions.invoke("nexa-chat", {body: {action: "delete_account"}});
+        if (r.error) throw {code: "server_error"};
+        await SB.auth.signOut(); return {ok: true};
       default: fail("unknown_action");
     }
   } catch (e) { throw mapErr(e); }
@@ -117,7 +329,19 @@ async function exportData() {
   const s = await session();
   const convs = ok(await SB.from("nexa_conversations").select("id,title,created_at").order("id"));
   for (const c of convs) c.messages = ok(await SB.from("nexa_messages").select("role,content,model,created_at").eq("conversation_id", c.id).order("id"));
-  const blob = new Blob([JSON.stringify({exported_at: new Date().toISOString(), user: {email: s.user.email}, conversations: convs}, null, 2)], {type: "application/json"});
+  const projects = ok(await SB.from("nexa_projects").select("name,description,instructions,created_at").order("created_at"));
+  const memory = ok(await SB.from("nexa_memory").select("content,source,created_at").order("created_at"));
+  const prompts = ok(await SB.from("nexa_prompt_library").select("title,prompt,category,created_at").order("created_at"));
+  const files = ok(await SB.from("nexa_files").select("name,mime_type,size_bytes,extracted_text,analysis,created_at").order("created_at"));
+  const blob = new Blob([JSON.stringify({
+    exported_at: new Date().toISOString(),
+    user: {email: s.user.email},
+    conversations: convs,
+    projects,
+    memory,
+    prompt_library: prompts,
+    files
+  }, null, 2)], {type: "application/json"});
   const a = Object.assign(document.createElement("a"), {href: URL.createObjectURL(blob), download: "nexa-export.json"});
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
