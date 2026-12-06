@@ -50,7 +50,7 @@ The API key is limited to chat and uses the same user/site quotas plus its own r
 - Uploads are sent through the Edge Function, validated against file signatures, and limited to 20 MiB per file; direct authenticated Storage writes/deletes are disabled by the P0 migration.
 - XLSX spreadsheet extraction, private storage, and optional live Brave web research with source links and explicit unavailable/no-results states.
 - Projects, editable memory, custom instructions, prompt library, and temporary chats. Temporary chats are stored, included in exports, hidden from normal history, deletable from the workspace, and cannot be shared. Deleting a temporary chat also deletes its attached uploads; deleting a regular chat preserves uploads in the user's file library.
-- Public conversation sharing, JSON export, voice input in supported browsers, and developer API keys.
+- Public conversation sharing, JSON export, hands-free voice conversation with spoken AI replies, and developer API keys. Voice features depend on browser speech API support and microphone permission; production voice input requires a secure HTTPS origin. NEXA stores recognized speech as chat text, not raw microphone audio; the browser's speech service may process audio under its own terms.
 - Specialist chat agents: general, research analyst, coding assistant, tutor, and writing assistant. Agents do not execute external actions; they must describe the proposed action and wait for user approval.
 - OpenAI-compatible provider configuration, including OpenRouter. Provider secrets remain in Supabase Edge Function secrets.
 - Row Level Security for user-owned data and private Storage.

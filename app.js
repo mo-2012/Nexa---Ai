@@ -108,19 +108,19 @@ const isDark = () => theme === "dark" || (theme === "system" && matchMedia("(pre
 const iconBtn = (name, label, onclick, cls = "") => el("button", {type: "button", className: "iconbtn " + cls, title: label, "aria-label": label, onclick}, icon(name));
 const themeBtn = () => iconBtn("theme", t("theme"), () => { theme = isDark() ? "light" : "dark"; store.set("theme", theme); swap(applyPrefs); });
 const brand = href => el("a", {className: "brand", href}, mark("small"), wordmark());
-let activeVoiceRecognition = null;
+let activeVoiceStop = null;
 function stopVoiceCapture() {
-  const recognition = activeVoiceRecognition;
-  activeVoiceRecognition = null;
-  if (recognition) {
-    try { recognition.stop(); } catch {}
-  }
+  const stop = activeVoiceStop;
+  activeVoiceStop = null;
+  if (stop) stop();
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
 }
 window.addEventListener("pagehide", stopVoiceCapture);
 const go = hash => { stopVoiceCapture(); if (location.hash === hash) route(); else location.hash = hash; };
 
 let routeId = 0;
 async function route() {
+  stopVoiceCapture();
   const id = ++routeId;
   applyPrefs();
   try {
@@ -178,7 +178,7 @@ async function sharedView(token) {
 }
 function privacyView() {
   $app.replaceChildren(el("main", {className: "document"}, el("div", {className: "top"}, brand("#"), el("div", {className: "actions"}, langSelect(), themeBtn())),
-    el("h1", {}, t("privacyTitle")), [1, 2, 3, 4].map(n => [el("h2", {}, t(`p${n}h`)), el("p", {}, t("pv" + n))]), el("p", {}, el("a", {href: "#"}, t("back")))));
+    el("h1", {}, t("privacyTitle")), [1, 2, 3, 4, 5].map(n => [el("h2", {}, t(`p${n}h`)), el("p", {}, t("pv" + n))]), el("p", {}, el("a", {href: "#"}, t("back")))));
 }
 function authView(mode) {
   const reg = mode === "register";
@@ -341,45 +341,185 @@ async function chatView(main, loadList) {
     await uploadFiles(files);
   });
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const voiceStatus = el("small", {className:"muted", role:"status"});
-  const voiceBtn = SpeechRecognition ? el("button", {type:"button", className:"iconbtn", title:t("voiceInput"), "aria-label":t("voiceInput"), onclick: () => {
-    if (activeVoiceRecognition) { stopVoiceCapture(); return; }
-    const recognition = new SpeechRecognition();
-    activeVoiceRecognition = recognition;
-    recognition.lang = lang === "ar" ? "ar-SA" : "en-US";
-    recognition.interimResults = false;
-    voiceStatus.textContent = t("voiceListening");
-    voiceBtn.title = t("voiceStop");
-    voiceBtn.setAttribute("aria-label", t("voiceStop"));
-    recognition.onresult = event => { c.set(event.results[0][0].transcript); c.box.focus(); };
-    recognition.onerror = event => toast(event.error === "not-allowed" || event.error === "service-not-allowed" ? t("voicePermissionDenied") : t("voiceFailed"), "err");
-    recognition.onend = () => {
-      if (activeVoiceRecognition === recognition) activeVoiceRecognition = null;
-      voiceStatus.textContent = "";
-      voiceBtn.title = t("voiceInput");
-      voiceBtn.setAttribute("aria-label", t("voiceInput"));
-    };
-    try { recognition.start(); } catch {
-      activeVoiceRecognition = null;
-      voiceStatus.textContent = "";
-      voiceBtn.title = t("voiceInput");
-      voiceBtn.setAttribute("aria-label", t("voiceInput"));
-      toast(t("voiceFailed"), "err");
+  const speechOutputAvailable = "speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined";
+  const voiceStatus = el("small", {className:"muted", role:"status", "aria-live":"polite"});
+  let voiceSession = null;
+  let speechRequestId = 0;
+  const setVoiceButton = active => {
+    voiceBtn.textContent = t(active ? "voiceStop" : "voiceStart");
+    voiceBtn.title = t(active ? "voiceStop" : "voiceStart");
+    voiceBtn.setAttribute("aria-label", t(active ? "voiceStop" : "voiceStart"));
+    voiceBtn.setAttribute("aria-pressed", String(active));
+  };
+  const speakText = (text, session = null) => new Promise(resolve => {
+    const requestId = ++speechRequestId;
+    if (!speechOutputAvailable) {
+      toast(t("voiceOutputUnsupported"), "err");
+      resolve(requestId);
+      return;
     }
-  }}, icon("send")) : null;
-  const speakBtn = el("button", {type:"button", className:"iconbtn", title:"Read latest response", "aria-label":"Read latest response", onclick: () => {
-    if (!("speechSynthesis" in window)) { toast("Text-to-speech is not supported by this browser", "err"); return; }
-    const assistantArticles = log.querySelectorAll("article.assistant");
-    const latest = assistantArticles[assistantArticles.length - 1];
-    if (!latest) { toast("No response to read", "err"); return; }
     speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(latest.textContent || "");
+    const utterance = new SpeechSynthesisUtterance(text.trim());
     utterance.lang = lang === "ar" ? "ar-SA" : "en-US";
-    speechSynthesis.speak(utterance);
-  }}, icon("star"));
-  const controls = el("div", {className: "chat-controls"}, agentSelect, modeSelect, modelSelect, voiceBtn, speakBtn, voiceStatus, el("label", {className:"attach", title:t("attachFiles"), "aria-label":t("attachFiles")}, icon("plus"), el("span", {className:"sr-only"}, t("attachFiles")), fileInput));
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (session?.utterance === utterance) session.utterance = null;
+      resolve(requestId);
+    };
+    utterance.onend = finish;
+    utterance.onerror = event => {
+      if (event.error !== "canceled" && event.error !== "interrupted") toast(t("voiceSpeechFailed"), "err");
+      finish();
+    };
+    if (session) session.utterance = utterance;
+    try { speechSynthesis.speak(utterance); } catch {
+      toast(t("voiceSpeechFailed"), "err");
+      finish();
+    }
+  });
+  const stopVoiceSession = session => {
+    if (voiceSession !== session) return;
+    voiceSession = null;
+    clearTimeout(session.silenceTimer);
+    clearTimeout(session.restartTimer);
+    if (activeVoiceStop === session.stop) activeVoiceStop = null;
+    const recognition = session.recognition;
+    session.recognition = null;
+    if (recognition) {
+      try { recognition.stop(); } catch {}
+    }
+    if (speechOutputAvailable) speechSynthesis.cancel();
+    voiceStatus.textContent = SpeechRecognition ? t("voicePrivacy") : t("voiceInputUnsupported");
+    setVoiceButton(false);
+  };
+  const scheduleVoiceTurn = (session, delay = 1000) => {
+    if (!session.pending.trim() || voiceSession !== session || session.processing) return;
+    clearTimeout(session.silenceTimer);
+    session.silenceTimer = setTimeout(() => { void submitVoiceTurn(session); }, delay);
+  };
+  const startVoiceRecognition = session => {
+    if (!SpeechRecognition || voiceSession !== session || session.processing || busy || session.recognition) return;
+    const recognition = new SpeechRecognition();
+    session.recognition = recognition;
+    recognition.lang = lang === "ar" ? "ar-SA" : "en-US";
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+    recognition.onresult = event => {
+      let finalText = "";
+      let interimText = "";
+      for (let index = event.resultIndex; index < event.results.length; index++) {
+        const result = event.results[index];
+        if (result.isFinal) finalText += result[0].transcript;
+        else interimText += result[0].transcript;
+      }
+      if (finalText.trim()) {
+        session.pending = [session.pending, finalText.trim()].filter(Boolean).join(" ");
+        scheduleVoiceTurn(session);
+      }
+      voiceStatus.textContent = interimText.trim()
+        ? `${t("voiceHearing")} ${interimText.trim()}`
+        : t("voiceListening");
+    };
+    recognition.onspeechend = () => scheduleVoiceTurn(session);
+    recognition.onerror = event => {
+      if (event.error === "no-speech" || event.error === "aborted") return;
+      const message = event.error === "not-allowed" || event.error === "service-not-allowed"
+        ? t("voicePermissionDenied") : t("voiceFailed");
+      voiceStatus.textContent = message;
+      toast(message, "err");
+      stopVoiceSession(session);
+    };
+    recognition.onend = () => {
+      if (session.recognition === recognition) session.recognition = null;
+      if (voiceSession !== session || session.processing) return;
+      if (session.pending.trim()) scheduleVoiceTurn(session, 500);
+      else session.restartTimer = setTimeout(() => startVoiceRecognition(session), 300);
+    };
+    try {
+      recognition.start();
+      voiceStatus.textContent = t("voiceListening");
+    } catch {
+      session.recognition = null;
+      const message = t("voiceFailed");
+      voiceStatus.textContent = message;
+      toast(message, "err");
+      stopVoiceSession(session);
+    }
+  };
+  async function submitVoiceTurn(session) {
+    if (voiceSession !== session || session.processing) return;
+    const transcript = session.pending.trim();
+    if (!transcript) return;
+    if (uploadsInProgress) {
+      voiceStatus.textContent = t("waitForUploads");
+      session.silenceTimer = setTimeout(() => { void submitVoiceTurn(session); }, 1000);
+      return;
+    }
+    session.pending = "";
+    session.processing = true;
+    voiceStatus.textContent = t("voiceProcessing");
+    try { session.recognition?.stop(); } catch {}
+    c.set(transcript);
+    await send({voiceTurn:true});
+  }
+  const voiceBtn = el("button", {
+    type:"button",
+    className:"iconbtn voice-mode-toggle",
+    title:t("voiceStart"),
+    "aria-label":t("voiceStart"),
+    "aria-pressed":"false",
+    disabled:!SpeechRecognition,
+    onclick: () => {
+      if (voiceSession) { stopVoiceCapture(); return; }
+      if (uploadsInProgress || busy) {
+        voiceStatus.textContent = t("waitForUploads");
+        return;
+      }
+      const session = {recognition:null, pending:"", processing:false, silenceTimer:0, restartTimer:0, utterance:null, stop:null};
+      session.stop = () => stopVoiceSession(session);
+      voiceSession = session;
+      activeVoiceStop = session.stop;
+      setVoiceButton(true);
+      startVoiceRecognition(session);
+    }
+  }, t("voiceStart"));
+  const readLatest = async () => {
+    if (busy) return;
+    if (!speechOutputAvailable) { toast(t("voiceOutputUnsupported"), "err"); return; }
+    const responses = log.querySelectorAll("article.assistant .md");
+    const latest = responses[responses.length - 1];
+    if (!latest?.textContent?.trim()) { toast(t("voiceNoResponse"), "err"); return; }
+    const session = voiceSession;
+    if (session) {
+      session.processing = true;
+      try { session.recognition?.stop(); } catch {}
+    }
+    voiceStatus.textContent = session ? t("voiceSpeaking") : t("voicePrivacy");
+    const requestId = await speakText(latest.textContent, session);
+    if (session && voiceSession === session && requestId === speechRequestId) {
+      session.processing = false;
+      voiceStatus.textContent = t("voiceListening");
+      startVoiceRecognition(session);
+    }
+  };
+  const speakBtn = el("button", {
+    type:"button",
+    className:"iconbtn voice-read",
+    title:t("voiceReadLatest"),
+    "aria-label":t("voiceReadLatest"),
+    disabled:!speechOutputAvailable,
+    onclick:readLatest
+  }, icon("star"), el("span", {className:"sr-only"}, t("voiceReadLatest")));
+  if (!SpeechRecognition) voiceStatus.textContent = t("voiceInputUnsupported");
+  else voiceStatus.textContent = speechOutputAvailable
+    ? t("voicePrivacy")
+    : `${t("voicePrivacy")} ${t("voiceOutputUnsupported")}`;
+  const controls = el("div", {className: "chat-controls"}, agentSelect, modeSelect, modelSelect, voiceBtn, speakBtn, el("label", {className:"attach", title:t("attachFiles"), "aria-label":t("attachFiles")}, icon("plus"), el("span", {className:"sr-only"}, t("attachFiles")), fileInput));
   const dropHint = el("div",{className:"drop-hint","aria-hidden":"true"},t("dropFiles"));
-  const chat = el("div", {className: "chat"}, log, el("div", {className: "dock"}, msg, fileTray, fileHint, controls, modeHint, c.node, el("small", {className: "muted"}, S.provider.configured ? t("disclaimer") : t("no_provider"))),dropHint);
+  const chat = el("div", {className: "chat"}, log, el("div", {className: "dock"}, msg, fileTray, fileHint, voiceStatus, controls, modeHint, c.node, el("small", {className: "muted"}, S.provider.configured ? t("disclaimer") : t("no_provider"))),dropHint);
   chat.addEventListener("dragover",event=>{event.preventDefault();chat.classList.add("dragover");});
   chat.addEventListener("dragleave",event=>{if(!chat.contains(event.relatedTarget))chat.classList.remove("dragover");});
   chat.addEventListener("drop",event=>{event.preventDefault();chat.classList.remove("dragover");uploadFiles(Array.from(event.dataTransfer?.files||[]));});
@@ -405,7 +545,8 @@ async function chatView(main, loadList) {
     const again = flags.retry || flags.regenerate, text = c.box.value.trim();
     if (busy && activeAbort) { activeAbort.abort(); return; }
     if (busy) return;
-    stopVoiceCapture();
+    const voiceSessionForTurn = flags.voiceTurn ? voiceSession : null;
+    if (!voiceSessionForTurn) stopVoiceCapture();
     if (uploadsInProgress) { msg.textContent = t("waitForUploads"); return; }
     const content = text || (attachedFileIds.length ? t("analyzeFiles") : "");
     if (!again && !content) return;
@@ -421,9 +562,10 @@ async function chatView(main, loadList) {
     const assistantMd = el("div", {className: "md"});
     assistant.append(assistantMd);
     let streamed = "";
+    let responseCompleted = false;
     try {
       const temporary = store.get("nexa_temporary", "") === "1" || store.get("nexa_open_temporary", "") === "1";
-      const stream = await api("stream", {...flags, content: again ? "" : content, conversation_id: current, temporary, model: selectedModel, mode: selectedMode, agent_id: selectedAgent, file_ids: attachedFileIds, custom_instruction: store.get("nexa_custom_instructions", ""), project_id: Number(store.get("nexa_project_id","")) || null, signal: activeAbort.signal});
+      const stream = await api("stream", {retry:flags.retry, regenerate:flags.regenerate, content:again ? "" : content, conversation_id:current, temporary, model:selectedModel, mode:selectedMode, agent_id:selectedAgent, file_ids:attachedFileIds, custom_instruction:store.get("nexa_custom_instructions", ""), project_id:Number(store.get("nexa_project_id","")) || null, signal:activeAbort.signal});
       thinking?.remove();
       log.append(assistant);
       c.button.disabled = false;
@@ -450,6 +592,7 @@ async function chatView(main, loadList) {
             assistantMd.replaceChildren(markdown(streamed));
             log.scrollTop = log.scrollHeight;
           } else if (event === "done") {
+            responseCompleted = true;
             current = data.conversation_id;
             if (data.truncated) msg.textContent = t("response_truncated");
           } else if (event === "research") {
@@ -502,6 +645,19 @@ async function chatView(main, loadList) {
     c.button.setAttribute("aria-label", t("send"));
     if (!chat.isConnected) return;
     await Promise.all([loadList(), loadLog()]);
+    let spokenRequestId = null;
+    if (voiceSessionForTurn && voiceSession === voiceSessionForTurn) {
+      if (responseCompleted && streamed.trim()) {
+        voiceStatus.textContent = t("voiceSpeaking");
+        spokenRequestId = await speakText(streamed, voiceSessionForTurn);
+      }
+      if (voiceSession === voiceSessionForTurn &&
+          (spokenRequestId === null || spokenRequestId === speechRequestId)) {
+        voiceSessionForTurn.processing = false;
+        voiceStatus.textContent = t("voiceListening");
+        startVoiceRecognition(voiceSessionForTurn);
+      }
+    }
   }
   await loadLog();
   if (pending) { c.set(pending); pending = ""; await send({}); }

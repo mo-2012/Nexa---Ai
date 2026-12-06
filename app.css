@@ -194,6 +194,9 @@ button.primary.loading .label{display:none}button.primary.loading .spin{display:
 .me .who{display:flex;flex-direction:column;min-width:0;line-height:1.3}.me b,.me small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.84rem}.me small{font-size:.72rem}
 .chat-controls{display:flex;justify-content:center;gap:.4rem;margin-bottom:.45rem;align-items:center}
 .chat-controls select{padding:.35rem .5rem;font-size:.78rem;border-radius:8px;max-width:190px}
+.chat-controls .voice-mode-toggle{width:auto;min-width:6.5rem;padding:.45rem .65rem;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--fg);font-size:.78rem;white-space:nowrap}
+.chat-controls .voice-mode-toggle[aria-pressed=true]{background:var(--solid);border-color:var(--solid);color:var(--on)}
+.chat-controls .voice-mode-toggle:disabled,.chat-controls .voice-read:disabled{opacity:.5;cursor:not-allowed}
 .chat-controls .attach{position:relative;width:42px;height:42px;overflow:hidden;display:grid;place-items:center;cursor:pointer;border:1px solid var(--line);border-radius:10px;color:var(--muted);font-size:.7rem}
 .chat-controls .attach input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
@@ -234,6 +237,7 @@ button.primary.loading .label{display:none}button.primary.loading .spin{display:
  .chat-controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;gap:.4rem}
  .chat-controls select{width:100%;max-width:none;min-width:0;padding-inline:.35rem;text-overflow:ellipsis}
  .chat-controls .iconbtn,.chat-controls .attach{width:100%;height:42px}
+ .chat-controls .voice-mode-toggle{min-width:0;padding-inline:.25rem;font-size:.68rem}
  .dock{padding-inline:.75rem}
  .log{padding:.85rem .75rem}
  article.assistant{grid-template-columns:28px minmax(0,1fr);column-gap:.55rem}
