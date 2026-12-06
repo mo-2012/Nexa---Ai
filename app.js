@@ -109,18 +109,25 @@ const iconBtn = (name, label, onclick, cls = "") => el("button", {type: "button"
 const themeBtn = () => iconBtn("theme", t("theme"), () => { theme = isDark() ? "light" : "dark"; store.set("theme", theme); swap(applyPrefs); });
 const brand = href => el("a", {className: "brand", href}, mark("small"), wordmark());
 let activeVoiceStop = null;
+let activeVoiceOptionsCleanup = null;
 function stopVoiceCapture() {
   const stop = activeVoiceStop;
   activeVoiceStop = null;
   if (stop) stop();
   if ("speechSynthesis" in window) speechSynthesis.cancel();
 }
-window.addEventListener("pagehide", stopVoiceCapture);
+function cleanupVoiceOptions() {
+  const cleanup = activeVoiceOptionsCleanup;
+  activeVoiceOptionsCleanup = null;
+  if (cleanup) cleanup();
+}
+window.addEventListener("pagehide", () => { stopVoiceCapture(); cleanupVoiceOptions(); });
 const go = hash => { stopVoiceCapture(); if (location.hash === hash) route(); else location.hash = hash; };
 
 let routeId = 0;
 async function route() {
   stopVoiceCapture();
+  cleanupVoiceOptions();
   const id = ++routeId;
   applyPrefs();
   try {
@@ -343,8 +350,56 @@ async function chatView(main, loadList) {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const speechOutputAvailable = "speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined";
   const voiceStatus = el("small", {className:"muted", role:"status", "aria-live":"polite"});
+  const idleVoiceMessage = () => !SpeechRecognition
+    ? t("voiceInputUnsupported")
+    : speechOutputAvailable ? t("voicePrivacy") : `${t("voicePrivacy")} ${t("voiceOutputUnsupported")}`;
+  const listeningVoiceMessage = () => speechOutputAvailable
+    ? t("voiceListening")
+    : `${t("voiceListening")} ${t("voiceOutputUnsupported")}`;
+  const voiceSelect = el("select", {
+    "aria-label":t("voiceSelection"),
+    title:t("voiceSelectionHint"),
+    disabled:!speechOutputAvailable,
+    onchange:e => store.set(`nexa_tts_voice_${lang}`, e.target.value)
+  });
   let voiceSession = null;
   let speechRequestId = 0;
+  const voiceIdentity = voice => voice.voiceURI || `${voice.name}|${voice.lang}`;
+  const getLanguageVoices = () => speechOutputAvailable
+    ? speechSynthesis.getVoices().filter(voice => (voice.lang || "").toLowerCase().startsWith(lang === "ar" ? "ar" : "en"))
+    : [];
+  const populateVoiceOptions = () => {
+    const voices = getLanguageVoices();
+    const savedVoice = store.get(`nexa_tts_voice_${lang}`, "");
+    const selectedVoice = voices.some(voice => voiceIdentity(voice) === savedVoice) ? savedVoice : "";
+    if (savedVoice && voices.length && !selectedVoice) store.set(`nexa_tts_voice_${lang}`, "");
+    voiceSelect.replaceChildren(
+      el("option", {value:""}, t("voiceAuto")),
+      ...voices.map(voice => el("option", {value:voiceIdentity(voice)}, `${voice.name} (${voice.lang})`))
+    );
+    voiceSelect.value = selectedVoice;
+    voiceSelect.disabled = !speechOutputAvailable;
+  };
+  const speechVoicesChanged = () => populateVoiceOptions();
+  if (speechOutputAvailable) {
+    populateVoiceOptions();
+    speechSynthesis.addEventListener?.("voiceschanged", speechVoicesChanged);
+    activeVoiceOptionsCleanup = () => speechSynthesis.removeEventListener?.("voiceschanged", speechVoicesChanged);
+  }
+  const preferredVoice = () => {
+    const languageVoices = getLanguageVoices();
+    const savedVoice = store.get(`nexa_tts_voice_${lang}`, "");
+    const selected = languageVoices.find(voice => voiceIdentity(voice) === savedVoice);
+    if (selected) return selected;
+    const score = voice => {
+      let value = voice.default ? 1 : 0;
+      if (/natural|neural|premium|enhanced/i.test(voice.name)) value += 20;
+      else if (/google|microsoft|apple|siri/i.test(voice.name)) value += 5;
+      if (voice.localService) value += 1;
+      return value;
+    };
+    return languageVoices.sort((a, b) => score(b) - score(a))[0] ?? null;
+  };
   const setVoiceButton = active => {
     voiceBtn.textContent = t(active ? "voiceStop" : "voiceStart");
     voiceBtn.title = t(active ? "voiceStop" : "voiceStart");
@@ -358,26 +413,72 @@ async function chatView(main, loadList) {
       resolve(requestId);
       return;
     }
-    speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text.trim());
-    utterance.lang = lang === "ar" ? "ar-SA" : "en-US";
+    const spokenText = text
+      .replace(/```[\s\S]*?```/g, ` ${t("voiceCodeOmitted")} `)
+      .replace(/```[\s\S]*$/g, ` ${t("voiceCodeOmitted")} `)
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/\[([^\]]+)\]\((?:https?:\/\/)[^)]+\)/g, "$1")
+      .replace(/^\s{0,3}#{1,6}\s*/gm, "")
+      .replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, "")
+      .replace(/[|*_~]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    const sentences = spokenText.match(/[^.!?؟۔]+[.!?؟۔]*\s*/gu) || [spokenText];
+    const chunks = [];
+    let pending = "";
+    for (const sentence of sentences) {
+      let remainder = sentence.trim();
+      while (remainder.length > 420) {
+        let splitAt = remainder.lastIndexOf(" ", 420);
+        if (splitAt < 160) splitAt = 420;
+        chunks.push(remainder.slice(0, splitAt).trim());
+        remainder = remainder.slice(splitAt).trim();
+      }
+      if (pending && pending.length + remainder.length + 1 > 420) {
+        chunks.push(pending);
+        pending = remainder;
+      } else {
+        pending = [pending, remainder].filter(Boolean).join(" ");
+      }
+    }
+    if (pending) chunks.push(pending);
+    const voice = preferredVoice();
+    let index = 0;
     let settled = false;
     const finish = () => {
       if (settled) return;
       settled = true;
-      if (session?.utterance === utterance) session.utterance = null;
+      if (session) session.utterance = null;
       resolve(requestId);
     };
-    utterance.onend = finish;
-    utterance.onerror = event => {
-      if (event.error !== "canceled" && event.error !== "interrupted") toast(t("voiceSpeechFailed"), "err");
-      finish();
+    const speakNext = () => {
+      if (settled) return;
+      if (requestId !== speechRequestId || (session && voiceSession !== session) || index >= chunks.length) {
+        finish();
+        return;
+      }
+      const utterance = new SpeechSynthesisUtterance(chunks[index++]);
+      utterance.lang = voice?.lang || (lang === "ar" ? "ar-SA" : "en-US");
+      utterance.voice = voice;
+      utterance.rate = lang === "ar" ? 0.94 : 0.96;
+      utterance.pitch = 1.02;
+      utterance.volume = 1;
+      utterance.onend = () => {
+        if (session?.utterance === utterance) session.utterance = null;
+        setTimeout(speakNext, 100);
+      };
+      utterance.onerror = event => {
+        if (event.error !== "canceled" && event.error !== "interrupted") toast(t("voiceSpeechFailed"), "err");
+        finish();
+      };
+      if (session) session.utterance = utterance;
+      try { speechSynthesis.speak(utterance); } catch {
+        toast(t("voiceSpeechFailed"), "err");
+        finish();
+      }
     };
-    if (session) session.utterance = utterance;
-    try { speechSynthesis.speak(utterance); } catch {
-      toast(t("voiceSpeechFailed"), "err");
-      finish();
-    }
+    speechSynthesis.cancel();
+    speakNext();
   });
   const stopVoiceSession = session => {
     if (voiceSession !== session) return;
@@ -391,7 +492,7 @@ async function chatView(main, loadList) {
       try { recognition.stop(); } catch {}
     }
     if (speechOutputAvailable) speechSynthesis.cancel();
-    voiceStatus.textContent = SpeechRecognition ? t("voicePrivacy") : t("voiceInputUnsupported");
+    voiceStatus.textContent = idleVoiceMessage();
     setVoiceButton(false);
   };
   const scheduleVoiceTurn = (session, delay = 1000) => {
@@ -440,7 +541,7 @@ async function chatView(main, loadList) {
     };
     try {
       recognition.start();
-      voiceStatus.textContent = t("voiceListening");
+      voiceStatus.textContent = listeningVoiceMessage();
     } catch {
       session.recognition = null;
       const message = t("voiceFailed");
@@ -492,16 +593,18 @@ async function chatView(main, loadList) {
     const responses = log.querySelectorAll("article.assistant .md");
     const latest = responses[responses.length - 1];
     if (!latest?.textContent?.trim()) { toast(t("voiceNoResponse"), "err"); return; }
+    const speechCopy = latest.cloneNode(true);
+    speechCopy.querySelectorAll(".code").forEach(block => block.replaceWith(document.createTextNode(t("voiceCodeOmitted"))));
     const session = voiceSession;
     if (session) {
       session.processing = true;
       try { session.recognition?.stop(); } catch {}
     }
-    voiceStatus.textContent = session ? t("voiceSpeaking") : t("voicePrivacy");
-    const requestId = await speakText(latest.textContent, session);
+    voiceStatus.textContent = session ? t("voiceSpeaking") : idleVoiceMessage();
+    const requestId = await speakText(speechCopy.textContent, session);
     if (session && voiceSession === session && requestId === speechRequestId) {
       session.processing = false;
-      voiceStatus.textContent = t("voiceListening");
+      voiceStatus.textContent = listeningVoiceMessage();
       startVoiceRecognition(session);
     }
   };
@@ -513,11 +616,8 @@ async function chatView(main, loadList) {
     disabled:!speechOutputAvailable,
     onclick:readLatest
   }, icon("star"), el("span", {className:"sr-only"}, t("voiceReadLatest")));
-  if (!SpeechRecognition) voiceStatus.textContent = t("voiceInputUnsupported");
-  else voiceStatus.textContent = speechOutputAvailable
-    ? t("voicePrivacy")
-    : `${t("voicePrivacy")} ${t("voiceOutputUnsupported")}`;
-  const controls = el("div", {className: "chat-controls"}, agentSelect, modeSelect, modelSelect, voiceBtn, speakBtn, el("label", {className:"attach", title:t("attachFiles"), "aria-label":t("attachFiles")}, icon("plus"), el("span", {className:"sr-only"}, t("attachFiles")), fileInput));
+  voiceStatus.textContent = idleVoiceMessage();
+  const controls = el("div", {className: "chat-controls"}, agentSelect, modeSelect, modelSelect, voiceSelect, voiceBtn, speakBtn, el("label", {className:"attach", title:t("attachFiles"), "aria-label":t("attachFiles")}, icon("plus"), el("span", {className:"sr-only"}, t("attachFiles")), fileInput));
   const dropHint = el("div",{className:"drop-hint","aria-hidden":"true"},t("dropFiles"));
   const chat = el("div", {className: "chat"}, log, el("div", {className: "dock"}, msg, fileTray, fileHint, voiceStatus, controls, modeHint, c.node, el("small", {className: "muted"}, S.provider.configured ? t("disclaimer") : t("no_provider"))),dropHint);
   chat.addEventListener("dragover",event=>{event.preventDefault();chat.classList.add("dragover");});
@@ -648,13 +748,17 @@ async function chatView(main, loadList) {
     let spokenRequestId = null;
     if (voiceSessionForTurn && voiceSession === voiceSessionForTurn) {
       if (responseCompleted && streamed.trim()) {
-        voiceStatus.textContent = t("voiceSpeaking");
-        spokenRequestId = await speakText(streamed, voiceSessionForTurn);
+        if (speechOutputAvailable) {
+          voiceStatus.textContent = t("voiceSpeaking");
+          spokenRequestId = await speakText(streamed, voiceSessionForTurn);
+        } else {
+          voiceStatus.textContent = t("voiceOutputUnsupported");
+        }
       }
       if (voiceSession === voiceSessionForTurn &&
           (spokenRequestId === null || spokenRequestId === speechRequestId)) {
         voiceSessionForTurn.processing = false;
-        voiceStatus.textContent = t("voiceListening");
+        voiceStatus.textContent = listeningVoiceMessage();
         startVoiceRecognition(voiceSessionForTurn);
       }
     }
