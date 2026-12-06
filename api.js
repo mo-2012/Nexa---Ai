@@ -77,31 +77,32 @@ const fileMime = file => {
   return MIME_BY_EXT[file.name.split(".").pop().toLowerCase()] || "";
 };
 
-async function uploadStorageObject(file, mimeType, path, onProgress) {
+async function uploadFileFunction(file, mimeType, conversationId, onProgress) {
   const s = await session();
   if (!s) throw {code: "unauthenticated"};
-  const url = `${NEXA_CONFIG.url}/storage/v1/object/nexa-files/${path.split("/").map(encodeURIComponent).join("/")}`;
-  await new Promise((resolve, reject) => {
+  const form = new FormData();
+  form.append("action", "upload_file");
+  form.append("mime_type", mimeType);
+  if (conversationId) form.append("conversation_id", String(conversationId));
+  form.append("file", file, file.name);
+  return await new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", url);
+    xhr.open("POST", `${NEXA_CONFIG.url}/functions/v1/nexa-chat`);
     xhr.setRequestHeader("Authorization", `Bearer ${s.access_token}`);
     xhr.setRequestHeader("apikey", NEXA_CONFIG.anonKey);
-    xhr.setRequestHeader("Content-Type", mimeType);
-    xhr.setRequestHeader("x-upsert", "false");
+    xhr.setRequestHeader("Accept", "application/json");
     xhr.upload.addEventListener("progress", event => {
       if (event.lengthComputable && onProgress) onProgress(Math.round(event.loaded / event.total * 100));
     });
     xhr.addEventListener("load", () => {
-      if (xhr.status >= 200 && xhr.status < 300) resolve();
-      else {
-        let response = {};
-        try { response = JSON.parse(xhr.responseText); } catch {}
-        reject({code: xhr.status === 413 ? "file_too_large" : "upload_failed", message: response.message || response.error || ""});
-      }
+      let response = {};
+      try { response = JSON.parse(xhr.responseText); } catch {}
+      if (xhr.status >= 200 && xhr.status < 300) resolve(response);
+      else reject({code: response?.error?.code || (xhr.status === 413 ? "file_too_large" : "upload_failed")});
     });
     xhr.addEventListener("error", () => reject({code: "network"}));
     xhr.addEventListener("abort", () => reject({code: "upload_cancelled"}));
-    xhr.send(file);
+    xhr.send(form);
   });
 }
 
@@ -119,6 +120,13 @@ async function api(action, body = {}, query = "") {
         const st = ok(await SB.rpc("nexa_stats")), owner = prof.role === "owner";
         out.user = {id: prof.id, email: s.user.email, name: prof.name, role: prof.role};
         out.stats = st;
+        out.features = {research_enabled: null, image_analysis: "unknown", status:"unavailable"};
+        try {
+          const capabilities = await SB.functions.invoke("nexa-chat", {body: {action: "capabilities"}});
+          if (!capabilities.error && capabilities.data) out.features = {...capabilities.data, status:"available"};
+        } catch {
+          out.features = {research_enabled: null, image_analysis: "unknown", status:"unavailable"};
+        }
         out.provider = {configured: true, daily_limit: st.user_daily_limit};
         if (owner) {
           if (!provCache) { try { provCache = (await SB.functions.invoke("nexa-chat", {body: {action: "status"}})).data || {}; } catch { provCache = {}; } }
@@ -143,6 +151,9 @@ async function api(action, body = {}, query = "") {
         await ensureProfile(name); return {ok: true};
       }
       case "logout": provCache = null; await SB.auth.signOut(); return {ok: true};
+      case "temporary_conversations":
+        return {items: ok(await SB.from("nexa_conversations").select("id,title,updated_at")
+          .eq("temporary", true).order("updated_at", {ascending: false}).limit(100))};
       case "conversations": {
         const term = q.get("q") || "", cols = "id,title,updated_at";
         if (!term) return {items: ok(await SB.from("nexa_conversations").select(cols).eq("temporary", false).order("updated_at", {ascending: false}).limit(100))};
@@ -166,13 +177,21 @@ async function api(action, body = {}, query = "") {
         return await streamChat(body);
       case "projects": {
         if (body.action === "create") {
-          return {item: ok(await SB.from("nexa_projects").insert({name: body.name, description: body.description || "", instructions: body.instructions || ""}).select().single())};
+          const name = typeof body.name === "string" ? body.name.trim() : "";
+          const description = typeof body.description === "string" ? body.description.trim() : "";
+          const instructions = typeof body.instructions === "string" ? body.instructions.trim() : "";
+          if (!name || name.length > 100 || description.length > 1000 || instructions.length > 4000) fail("invalid_project_data");
+          return {item: ok(await SB.from("nexa_projects").insert({name, description, instructions}).select().single())};
         }
         if (body.id && body.action === "update") {
+          const name = typeof body.name === "string" ? body.name.trim() : "";
+          const description = typeof body.description === "string" ? body.description.trim() : "";
+          const instructions = typeof body.instructions === "string" ? body.instructions.trim() : "";
+          if (!name || name.length > 100 || description.length > 1000 || instructions.length > 4000) fail("invalid_project_data");
           return {item: ok(await SB.from("nexa_projects").update({
-            name: body.name,
-            description: body.description || "",
-            instructions: body.instructions || "",
+            name,
+            description,
+            instructions,
             archived: body.archived === true,
             updated_at: new Date().toISOString()
           }).eq("id", body.id).select().single())};
@@ -181,8 +200,12 @@ async function api(action, body = {}, query = "") {
         return {items: ok(await SB.from("nexa_projects").select("*").order("updated_at", {ascending: false}))};
       }
       case "memory": {
-        if (body.action === "create") return {item: ok(await SB.from("nexa_memory").insert({content: body.content, source: body.source || "user"}).select().single())};
-        if (body.action === "update") return {item: ok(await SB.from("nexa_memory").update({content: body.content, updated_at: new Date().toISOString()}).eq("id", body.id).select().single())};
+        if (body.action === "create" || body.action === "update") {
+          const content = typeof body.content === "string" ? body.content.trim() : "";
+          if (!content || content.length > 4000) fail("invalid_memory");
+          if (body.action === "create") return {item: ok(await SB.from("nexa_memory").insert({content, source: body.source || "user"}).select().single())};
+          return {item: ok(await SB.from("nexa_memory").update({content, updated_at: new Date().toISOString()}).eq("id", body.id).select().single())};
+        }
         if (body.action === "delete") { ok(await SB.from("nexa_memory").delete().eq("id", body.id)); return {ok: true}; }
         if (body.action === "clear") { const s = await session(); ok(await SB.from("nexa_memory").delete().eq("user_id", s.user.id)); return {ok: true}; }
         return {items: ok(await SB.from("nexa_memory").select("*").order("updated_at", {ascending: false}))};
@@ -194,25 +217,12 @@ async function api(action, body = {}, query = "") {
         return {items: ok(await SB.from("nexa_prompt_library").select("*").order("created_at", {ascending: false}))};
       }
       case "files": {
-        if (body.action === "record") {
-          const registered = await SB.functions.invoke("nexa-chat", {body: {
-            action: "register_file",
-            conversation_id: body.conversation_id || null,
-            storage_path: body.storage_path,
-            name: body.name,
-            mime_type: body.mime_type,
-            size_bytes: body.size_bytes
-          }});
-          if (registered.error) throw {code:"upload_failed"};
-          return registered.data;
-        }
         if (body.action === "delete") {
-          const row = ok(await SB.from("nexa_files").select("storage_path").eq("id", body.id).single());
-          if (row?.storage_path) await SB.storage.from("nexa-files").remove([row.storage_path]);
-          ok(await SB.from("nexa_files").delete().eq("id", body.id));
-          return {ok: true};
+          const r = await SB.functions.invoke("nexa-chat", {body:{action:"delete_file",file_id:body.id}});
+          if (r.error) throw {code:"server_error"};
+          return r.data;
         }
-        let q = SB.from("nexa_files").select("*").order("created_at", {ascending: false}).limit(100);
+        let q = SB.from("nexa_files").select("id,name,mime_type,size_bytes,extracted_text,analysis,conversation_id,created_at").order("created_at", {ascending: false}).limit(100);
         if (body.conversation_id) q = q.eq("conversation_id", body.conversation_id);
         return {items: ok(await q)};
       }
@@ -225,25 +235,7 @@ async function api(action, body = {}, query = "") {
         const mimeType = body.mime_type || fileMime(file);
         if (!allowed.includes(mimeType) || file.name.length > 255) fail("invalid_request");
         if (!file.size || file.size > 20 * 1024 * 1024) fail(file.size ? "file_too_large" : "invalid_request");
-        const s = await session();
-        if (!s) fail("unauthenticated");
-        const path = `${s.user.id}/${crypto.randomUUID()}-${file.name.replace(/[^A-Za-z0-9._-]/g, "_")}`;
-        await uploadStorageObject(file, mimeType, path, body.onProgress);
-        const registered = await SB.functions.invoke("nexa-chat", {body: {
-          action: "register_file",
-          name: file.name,
-          mime_type: mimeType,
-          size_bytes: file.size,
-          storage_path: path,
-          conversation_id: body.conversation_id || null
-        }});
-        if (registered.error) {
-          await SB.storage.from("nexa-files").remove([path]);
-          let data = null;
-          try { data = await registered.error.context.json(); } catch {}
-          throw {code: data?.error?.code || "upload_failed", message: data?.error?.message || ""};
-        }
-        return registered.data;
+        return uploadFileFunction(file, mimeType, body.conversation_id, body.onProgress);
       }
       case "shares": {
         if (body.action === "create") {
@@ -301,9 +293,14 @@ async function api(action, body = {}, query = "") {
         const patch = {};
         if (typeof body.favorite === "boolean") patch.favorite = body.favorite;
         if (typeof body.archived === "boolean") patch.archived = body.archived;
+        if (!Object.keys(patch).length) fail("invalid_request");
         ok(await SB.from("nexa_conversations").update(patch).eq("id", body.id)); return {ok:true};
       }
-      case "delete_conversation": ok(await SB.from("nexa_conversations").delete().eq("id", body.id)); return {ok: true};
+      case "delete_conversation": {
+        const r = await SB.functions.invoke("nexa-chat", {body: {action: "delete_conversation", conversation_id: body.id}});
+        if (r.error) throw {code: "server_error"};
+        return r.data;
+      }
       case "update_profile": {
         const name = String(body.name || "").replace(/\s+/g, " ").trim();
         if (!name || name.length > 100) fail("invalid_name");

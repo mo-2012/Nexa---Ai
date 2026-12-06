@@ -4,18 +4,34 @@ NEXA AI is a static multi-model workspace backed by Supabase PostgreSQL, Auth, S
 
 ## 1. Database (Supabase > SQL Editor)
 1. Open `schema.sql`, replace `you@example.com` with YOUR email (this email becomes the owner), run it once.
-2. Run `supabase/migrations/20261205_security_foundation.sql` after the base schema.
-3. Run `supabase/migrations/20261205_nexa_evolution.sql` after the security migration.
-4. Run `supabase/migrations/20261205_file_upload_registration.sql` after the evolution migration.
+2. After the base schema exists, run `supabase/upgrade_existing.sql` to apply the complete migration chain in order. It is an upgrade script, not a replacement for `schema.sql`; it is designed for repeat runs. Do not also run the individual files in `supabase/migrations/`.
+3. Test the bundle against a staging clone and back up the production database before any production change. This assistant has created the file but has not applied it.
 
 ## 2. AI function (Supabase > Edge Functions)
-1. Create function `nexa-chat`, paste the repository-root `index.ts`, keep "Verify JWT" ON, deploy.
-2. Edge Functions > Secrets, add: `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` (and optionally `FALLBACK_BASE_URL`, `FALLBACK_API_KEY`, `FALLBACK_MODEL`, `AI_MAX_TOKENS`).
+1. Deploy the repository-root `index.ts` as `nexa-chat`.
+2. To support NEXA API-key-only requests, turn "Verify JWT" OFF only after deploying and staging-testing this version. The function verifies Supabase session tokens with `auth.getUser`, or verifies a hashed NEXA key, its expiry/revocation state, permissions, rate limit, and owning NEXA profile before any operation. If the setting remains ON, external API-key-only requests will be rejected by the gateway; do not document or expose API keys as working in that configuration.
+3. Edge Functions > Secrets, add: `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` (and optionally `FALLBACK_BASE_URL`, `FALLBACK_API_KEY`, `FALLBACK_MODEL`, `AI_MAX_TOKENS`).
    Add `ALLOWED_ORIGIN=https://nexa-ai.ilogia-eg.com` (for local testing, include additional origins as a comma-separated list).
    Add `AI_MODELS` as a comma-separated model allowlist when more than one model should be selectable.
    Add `BRAVE_SEARCH_API_KEY` only if live web research should be enabled.
+   API keys have a database-enforced default rate limit of 5 requests per minute (the user limit is 10/minute); `NEXA_KEY_MINUTE_LIMIT` can lower that limit or raise it up to the user cap. Optional upload quotas default to 100 files and 100 MiB per account, with a daily limit of 25 files and 50 MiB; set `NEXA_FILE_MAX_COUNT` and `NEXA_FILE_MAX_BYTES` to lower the account-wide limits.
    Use NEW keys: any previously shared Gemini/Groq/provider key or database credential must be rotated before deployment.
    To try OpenRouter, set `AI_BASE_URL=https://openrouter.ai/api/v1`, `AI_API_KEY` to a key created in OpenRouter, and `AI_MODEL` to an available model ID. Some models are offered on a free tier (often marked `:free`), but availability, quotas, and terms can change; free access is not guaranteed permanently. Never put this key in `config.js` or frontend code.
+
+### Developer API
+
+With gateway JWT verification disabled as described above, send the public Supabase `apikey` and the private NEXA key separately. Never put the NEXA key in browser code or logs.
+
+```sh
+curl -N https://<project-ref>.supabase.co/functions/v1/nexa-chat \
+  -H "apikey: <supabase-publishable-key>" \
+  -H "x-nexa-key: <nexa-api-key>" \
+  -H "Content-Type: application/json" \
+  -H "Accept: text/event-stream" \
+  --data '{"action":"chat","content":"Hello"}'
+```
+
+The API key is limited to chat and uses the same user/site quotas plus its own rate limit.
 
 ## 3. Auth (Supabase > Authentication)
 - URL Configuration: Site URL `https://nexa-ai.ilogia-eg.com`, add the same to Redirect URLs.
@@ -30,9 +46,10 @@ NEXA AI is a static multi-model workspace backed by Supabase PostgreSQL, Auth, S
 ## Included capabilities
 
 - Streaming chat, stop, retry, regeneration, model selection, provider fallback, research and code modes.
-- Private file uploads with per-user Storage paths, text/HTML/JSON/CSV/Markdown extraction, PDF and DOCX extraction.
-- XLSX spreadsheet extraction, file previews, private storage, and optional live Brave web research.
-- Projects, memory, custom instructions, prompt library, and temporary chat.
+- Private file uploads with per-user Storage paths, text/HTML/JSON/CSV/Markdown extraction, PDF and DOCX extraction. Uploaded images are stored but are not analyzed by the current chat engine.
+- Uploads are sent through the Edge Function, validated against file signatures, and limited to 20 MiB per file; direct authenticated Storage writes/deletes are disabled by the P0 migration.
+- XLSX spreadsheet extraction, private storage, and optional live Brave web research with source links and explicit unavailable/no-results states.
+- Projects, editable memory, custom instructions, prompt library, and temporary chats. Temporary chats are stored, included in exports, hidden from normal history, deletable from the workspace, and cannot be shared. Deleting a temporary chat also deletes its attached uploads; deleting a regular chat preserves uploads in the user's file library.
 - Public conversation sharing, JSON export, voice input in supported browsers, and developer API keys.
 - Specialist chat agents: general, research analyst, coding assistant, tutor, and writing assistant. Agents do not execute external actions; they must describe the proposed action and wait for user approval.
 - OpenAI-compatible provider configuration, including OpenRouter. Provider secrets remain in Supabase Edge Function secrets.
@@ -40,10 +57,13 @@ NEXA AI is a static multi-model workspace backed by Supabase PostgreSQL, Auth, S
 
 ## Production checks
 
-- Run all SQL migrations in a staging project before production.
+- Run `supabase/upgrade_existing.sql` in a staging project before production.
 - Never enable public access to the `nexa-files` Storage bucket.
 - Rotate provider keys, the publishable key, and any credentials previously shared outside Supabase.
 - Test account deletion with a disposable member account.
+- Account deletion removes the member's NEXA data, files, and API keys while preserving the Supabase Auth identity for other apps that share the project. Test deletion with a disposable member account.
 - Test owner/member access, RLS, rate limits, CORS, streaming, fallback, uploads, and public share expiry.
-- For uploads, deploy the current `index.ts` Edge Function and apply `20261205_file_upload_registration.sql`; file metadata is registered server-side after private Storage verifies the user's object.
+- In staging, apply `supabase/upgrade_existing.sql`, deploy the current `index.ts`, then deploy/test the frontend. Repeat that coordinated order in production during a short upload-maintenance window: the migration disables legacy direct Storage writes, while the new function requires the migration's RPCs.
+- `nexa_expire_usage_reservations()` expires stale usage rows whenever a new reservation is made. For cleanup during idle periods, schedule this function with Supabase Cron/pg_cron after confirming that extension is available in staging.
+- `nexa_delete_expired_shares()` removes expired share rows; schedule it with Supabase Cron/pg_cron only after testing the function in staging.
 - For Agents/OpenRouter, deploy the current `index.ts` and frontend. No database migration is required for the built-in agent choices.

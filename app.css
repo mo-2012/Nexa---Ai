@@ -357,6 +357,10 @@ nav{gap:.18rem;padding-top:.7rem}
 .account-stats>div{min-width:76px}
 .account-stats dt{font-size:.75rem}
 .account-stats dd{font-size:1.25rem}
+.research-sources{display:grid;grid-template-columns:1fr;gap:.55rem;margin:0 0 .85rem;padding:.85rem 1rem}
+.research-sources h2,.research-sources p{margin:0}
+.research-sources a{display:flex;min-width:0;flex-direction:column;gap:.12rem;padding:.55rem .7rem;border:1px solid var(--line);border-radius:11px;background:var(--soft);text-decoration:none}
+.research-sources a strong,.research-sources a small{overflow-wrap:anywhere}
 
 @media(max-width:860px){
  .shell,.shell.collapsed{background:var(--bg)}

@@ -108,7 +108,16 @@ const isDark = () => theme === "dark" || (theme === "system" && matchMedia("(pre
 const iconBtn = (name, label, onclick, cls = "") => el("button", {type: "button", className: "iconbtn " + cls, title: label, "aria-label": label, onclick}, icon(name));
 const themeBtn = () => iconBtn("theme", t("theme"), () => { theme = isDark() ? "light" : "dark"; store.set("theme", theme); swap(applyPrefs); });
 const brand = href => el("a", {className: "brand", href}, mark("small"), wordmark());
-const go = hash => { if (location.hash === hash) route(); else location.hash = hash; };
+let activeVoiceRecognition = null;
+function stopVoiceCapture() {
+  const recognition = activeVoiceRecognition;
+  activeVoiceRecognition = null;
+  if (recognition) {
+    try { recognition.stop(); } catch {}
+  }
+}
+window.addEventListener("pagehide", stopVoiceCapture);
+const go = hash => { stopVoiceCapture(); if (location.hash === hash) route(); else location.hash = hash; };
 
 let routeId = 0;
 async function route() {
@@ -194,14 +203,14 @@ async function shell(page, id) {
   };
   const close = () => document.body.classList.remove("drawer-open");
   const navLink = (p, ic, label) => el("a", {href: "#" + p, className: "navitem" + (p === page ? " on" : ""), onclick: close}, icon(ic), el("span", {}, t(label)));
-  const newChat = () => { if (busy) return; current = 0; store.set("nexa_project_id",""); store.set("nexa_temporary",""); close(); go("#chat"); };
+  const newChat = () => { if (busy) return; current = 0; store.set("nexa_project_id",""); store.set("nexa_temporary",""); store.set("nexa_open_temporary",""); close(); go("#chat"); };
   const side = el("aside", {id: "side"},
     el("div", {className: "side-head"}, brand("#chat"), iconBtn("menu", t("menu"), toggle)),
     el("button", {type: "button", className: "new", onclick: newChat}, icon("plus"), t("newChat")),
     search, history,
     el("a", {href: "#settings", className: "me", onclick: close}, el("span", {className: "av"}, [...S.user.name.trim()][0]?.toUpperCase() || "?"), el("span", {className: "who"}, el("b", {dir: "auto"}, S.user.name), el("small", {className: "muted", dir: "ltr"}, S.user.email))),
     el("nav", {}, navLink("dashboard", "dash", "dashboard"), navLink("workspace", "star", "workspace"), navLink("settings", "settings", "settings"), navLink("privacy", "shield", "privacyTitle"),
-      el("button", {type: "button", className: "navitem out", onclick: async () => { await api("logout", {}); current = 0; pending = ""; go("#"); }}, icon("logout"), el("span", {}, t("logout")))));
+      el("button", {type: "button", className: "navitem out", onclick: async () => { await api("logout", {}); current = 0; pending = ""; store.set("nexa_temporary",""); store.set("nexa_open_temporary",""); go("#"); }}, icon("logout"), el("span", {}, t("logout")))));
   const root = el("div", {className: "shell" + (collapsed ? " collapsed" : "")}, side, el("div", {className: "scrim", onclick: close}),
     el("div", {className: "pane"}, el("header", {className: "bar"}, iconBtn("menu", t("menu"), toggle, "opener"), title, themeBtn(), iconBtn("plus", t("newChat"), newChat, "barnew")), main));
   $app.replaceChildren(root);
@@ -210,7 +219,7 @@ async function shell(page, id) {
     const items = (await api("conversations", undefined, "&q=" + encodeURIComponent(search.value))).items;
     const day = new Date().toISOString().slice(0, 10);
     const rows = list => el("ul", {}, list.map(c => el("li", {className: +c.id === current && page === "chat" ? "on" : ""},
-      el("button", {type: "button", className: "open", dir: "auto", onclick: () => { if (busy) return; current = +c.id; close(); go("#chat"); }}, c.title),
+      el("button", {type: "button", className: "open", dir: "auto", onclick: () => { if (busy) return; current = +c.id; store.set("nexa_temporary",""); store.set("nexa_open_temporary",""); close(); go("#chat"); }}, c.title),
       iconBtn("edit", t("rename"), async () => { const v = prompt(t("renameAsk"), c.title); if (v?.trim()) { await api("rename_conversation", {id: +c.id, title: v}); await loadList(); } }),
       iconBtn("trash", t("del"), async () => { if (busy || !confirm(t("confirmDel"))) return; await api("delete_conversation", {id: +c.id}); if (+c.id === current) { current = 0; go("#chat"); } else await loadList(); }))));
     const groups = [["today_g", items.filter(c => c.updated_at.startsWith(day))], ["earlier", items.filter(c => !c.updated_at.startsWith(day))]];
@@ -263,10 +272,18 @@ async function chatView(main, loadList) {
   }, agentOptions.map(([value, label]) => el("option", {value, selected: value === selectedAgent}, t(label))));
   const modelSelect = el("select", {"aria-label": "Model", onchange: e => { selectedModel = e.target.value; }},
     [["", "Default"], ...(S.provider.models || []).map(m => [m, m])].map(([v,n]) => el("option", {value:v}, n)));
-  const modeSelect = el("select", {"aria-label": "Mode", onchange: e => { selectedMode = e.target.value; }},
-    [["chat","Chat"],["research","Research"],["code","Code"]].map(([v,n]) => el("option", {value:v}, n)));
+  const modeHint = el("small", {className:"muted", role:"status"});
+  const updateModeHint = () => {
+    modeHint.textContent = selectedMode !== "research" ? "" :
+      S.features?.research_enabled === true ? t("researchEnabled") :
+      S.features?.research_enabled === false ? t("researchDisabled") : t("researchStatusUnknown");
+  };
+  const modeSelect = el("select", {"aria-label": t("mode"), onchange: e => { selectedMode = e.target.value; updateModeHint(); }},
+    [["chat","modeChat"],["research","modeResearch"],["code","modeCode"]].map(([v,n]) => el("option", {value:v}, t(n))));
+  updateModeHint();
   const fileInput = el("input", {type:"file", multiple:true, accept:".txt,.md,.csv,.json,.html,.pdf,.docx,.xlsx,.png,.jpg,.jpeg,.webp", "aria-label":t("attachFiles")});
   const fileTray = el("div", {className:"file-tray", "aria-live":"polite"});
+  const fileHint = el("small", {className:"muted"}, t("fileSupportHint"));
   const formatSize = size => size < 1024 * 1024 ? `${Math.max(1,Math.round(size/1024))} KB` : `${(size/1024/1024).toFixed(1)} MB`;
   async function uploadFiles(files) {
     for (const file of files) {
@@ -300,8 +317,11 @@ async function chatView(main, loadList) {
         });
         entry.id = uploaded.item?.id || null;
         if (entry.id) attachedFileIds.push(entry.id);
-        status.textContent = uploaded.extraction_error ? t("fileTextUnavailable") : t("fileReady");
-        status.classList.add(uploaded.extraction_error ? "warning" : "ready");
+        const statusKey = uploaded.analysis_status === "storage_only" ? "imageStorageOnly" :
+          uploaded.analysis_status === "no_text" ? "fileTextUnavailable" : "fileReady";
+        const statusWarning = uploaded.analysis_status !== "ready";
+        status.textContent = t(statusKey);
+        status.classList.add(statusWarning ? "warning" : "ready");
         remove.disabled = false;
       } catch (error) {
         status.textContent = t("uploadFailed");
@@ -320,16 +340,33 @@ async function chatView(main, loadList) {
     fileInput.value = "";
     await uploadFiles(files);
   });
-  const voiceBtn = el("button", {type:"button", className:"iconbtn", title:"Voice input", "aria-label":"Voice input", onclick: () => {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) { toast("Voice input is not supported by this browser", "err"); return; }
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const voiceStatus = el("small", {className:"muted", role:"status"});
+  const voiceBtn = SpeechRecognition ? el("button", {type:"button", className:"iconbtn", title:t("voiceInput"), "aria-label":t("voiceInput"), onclick: () => {
+    if (activeVoiceRecognition) { stopVoiceCapture(); return; }
     const recognition = new SpeechRecognition();
+    activeVoiceRecognition = recognition;
     recognition.lang = lang === "ar" ? "ar-SA" : "en-US";
     recognition.interimResults = false;
+    voiceStatus.textContent = t("voiceListening");
+    voiceBtn.title = t("voiceStop");
+    voiceBtn.setAttribute("aria-label", t("voiceStop"));
     recognition.onresult = event => { c.set(event.results[0][0].transcript); c.box.focus(); };
-    recognition.onerror = () => toast("Voice input failed", "err");
-    recognition.start();
-  }}, icon("send"));
+    recognition.onerror = event => toast(event.error === "not-allowed" || event.error === "service-not-allowed" ? t("voicePermissionDenied") : t("voiceFailed"), "err");
+    recognition.onend = () => {
+      if (activeVoiceRecognition === recognition) activeVoiceRecognition = null;
+      voiceStatus.textContent = "";
+      voiceBtn.title = t("voiceInput");
+      voiceBtn.setAttribute("aria-label", t("voiceInput"));
+    };
+    try { recognition.start(); } catch {
+      activeVoiceRecognition = null;
+      voiceStatus.textContent = "";
+      voiceBtn.title = t("voiceInput");
+      voiceBtn.setAttribute("aria-label", t("voiceInput"));
+      toast(t("voiceFailed"), "err");
+    }
+  }}, icon("send")) : null;
   const speakBtn = el("button", {type:"button", className:"iconbtn", title:"Read latest response", "aria-label":"Read latest response", onclick: () => {
     if (!("speechSynthesis" in window)) { toast("Text-to-speech is not supported by this browser", "err"); return; }
     const assistantArticles = log.querySelectorAll("article.assistant");
@@ -340,9 +377,9 @@ async function chatView(main, loadList) {
     utterance.lang = lang === "ar" ? "ar-SA" : "en-US";
     speechSynthesis.speak(utterance);
   }}, icon("star"));
-  const controls = el("div", {className: "chat-controls"}, agentSelect, modeSelect, modelSelect, voiceBtn, speakBtn, el("label", {className:"attach", title:t("attachFiles"), "aria-label":t("attachFiles")}, icon("plus"), el("span", {className:"sr-only"}, t("attachFiles")), fileInput));
+  const controls = el("div", {className: "chat-controls"}, agentSelect, modeSelect, modelSelect, voiceBtn, speakBtn, voiceStatus, el("label", {className:"attach", title:t("attachFiles"), "aria-label":t("attachFiles")}, icon("plus"), el("span", {className:"sr-only"}, t("attachFiles")), fileInput));
   const dropHint = el("div",{className:"drop-hint","aria-hidden":"true"},t("dropFiles"));
-  const chat = el("div", {className: "chat"}, log, el("div", {className: "dock"}, msg, fileTray, controls, c.node, el("small", {className: "muted"}, S.provider.configured ? t("disclaimer") : t("no_provider"))),dropHint);
+  const chat = el("div", {className: "chat"}, log, el("div", {className: "dock"}, msg, fileTray, fileHint, controls, modeHint, c.node, el("small", {className: "muted"}, S.provider.configured ? t("disclaimer") : t("no_provider"))),dropHint);
   chat.addEventListener("dragover",event=>{event.preventDefault();chat.classList.add("dragover");});
   chat.addEventListener("dragleave",event=>{if(!chat.contains(event.relatedTarget))chat.classList.remove("dragover");});
   chat.addEventListener("drop",event=>{event.preventDefault();chat.classList.remove("dragover");uploadFiles(Array.from(event.dataTransfer?.files||[]));});
@@ -368,6 +405,7 @@ async function chatView(main, loadList) {
     const again = flags.retry || flags.regenerate, text = c.box.value.trim();
     if (busy && activeAbort) { activeAbort.abort(); return; }
     if (busy) return;
+    stopVoiceCapture();
     if (uploadsInProgress) { msg.textContent = t("waitForUploads"); return; }
     const content = text || (attachedFileIds.length ? t("analyzeFiles") : "");
     if (!again && !content) return;
@@ -384,7 +422,7 @@ async function chatView(main, loadList) {
     assistant.append(assistantMd);
     let streamed = "";
     try {
-      const temporary = store.get("nexa_temporary", "") === "1";
+      const temporary = store.get("nexa_temporary", "") === "1" || store.get("nexa_open_temporary", "") === "1";
       const stream = await api("stream", {...flags, content: again ? "" : content, conversation_id: current, temporary, model: selectedModel, mode: selectedMode, agent_id: selectedAgent, file_ids: attachedFileIds, custom_instruction: store.get("nexa_custom_instructions", ""), project_id: Number(store.get("nexa_project_id","")) || null, signal: activeAbort.signal});
       thinking?.remove();
       log.append(assistant);
@@ -413,13 +451,37 @@ async function chatView(main, loadList) {
             log.scrollTop = log.scrollHeight;
           } else if (event === "done") {
             current = data.conversation_id;
+          } else if (event === "research") {
+            const sourceLinks = (Array.isArray(data.sources) ? data.sources : []).slice(0, 5).flatMap(source => {
+              if (!source || typeof source.url !== "string") return [];
+              try {
+                const url = new URL(source.url);
+                if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return [];
+                return [el("a", {href:url.href, target:"_blank", rel:"noopener noreferrer"},
+                  el("strong", {}, String(source.title || url.hostname).slice(0, 200)),
+                  el("small", {className:"muted", dir:"ltr"}, url.hostname))];
+              } catch {
+                return [];
+              }
+            });
+            const statusKey = data.status === "disabled" ? "researchDisabled" :
+              data.status === "sources" ? "researchSourcesFound" :
+              data.status === "unavailable" ? "researchUnavailableStatus" : "researchNoResults";
+            const sourcePanel = el("section", {className:"group research-sources", "aria-label":t("researchSources")},
+              el("h2", {}, t("researchSources")),
+              el("p", {className:"muted"}, t(statusKey)),
+              ...sourceLinks);
+            log.insertBefore(sourcePanel, assistant);
           } else if (event === "error") {
             msg.textContent = errText({code: data.code});
           }
         }
       }
       if (!again) c.set("");
-      if (temporary) store.set("nexa_temporary", "");
+      if (temporary) {
+        store.set("nexa_temporary", "");
+        store.set("nexa_open_temporary", "1");
+      }
       attachedFileIds = [];
     } catch (e) {
       thinking?.remove();
@@ -455,7 +517,7 @@ async function workspaceView(main) {
     body.replaceChildren();
     if (tab === "projects") {
       const list = await api("projects");
-      const formNode = form([input("Project name", "name", "text", {maxLength: 100}), input("Description", "description", "text"), el("label", {}, "Instructions", el("textarea", {name: "instructions", rows: 5}))], "save",
+      const formNode = form([input("Project name", "name", "text", {maxLength: 100}), input("Description", "description", "text", {maxLength:1000}), el("label", {}, "Instructions", el("textarea", {name: "instructions", rows: 5, maxLength:4000}))], "save",
         async d => { await api("projects", {action: "create", name: d.name, description: d.description, instructions: d.instructions}); await show(); });
       body.append(group("Projects", formNode));
       list.items.forEach(p => body.append(el("div", {className: "group"},
@@ -473,8 +535,12 @@ async function workspaceView(main) {
       body.append(group("Memory", form([el("label", {}, "Remember", el("textarea", {name: "content", rows: 3, maxLength: 4000}))], "save",
         async d => { await api("memory", {action: "create", content: d.content}); await show(); })));
       body.append(el("button",{type:"button",className:"button",onclick:async()=>{if(confirm("Clear all memory?")){await api("memory",{action:"clear"});await show();}}},"Clear memory"));
-      list.items.forEach(m => body.append(el("div", {className: "group"}, el("p", {}, m.content),
-        el("button", {type: "button", onclick: async () => { await api("memory", {action: "delete", id: m.id}); await show(); }}, "Forget"))));
+      list.items.forEach(m => body.append(el("div", {className: "group"}, el("small", {className:"muted"}, m.source === "user" ? t("memorySourceUser") : String(m.source || "")), el("p", {}, m.content),
+        el("button", {type:"button", onclick: async () => {
+          const content = prompt(t("editMemory"), m.content);
+          if (content !== null) { await api("memory", {action:"update", id:m.id, content}); await show(); }
+        }}, t("editMemory")),
+        el("button", {type: "button", onclick: async () => { await api("memory", {action: "delete", id: m.id}); await show(); }}, t("memoryForget")))));
     }
     if (tab === "prompts") {
       const list = await api("prompts");
@@ -486,8 +552,32 @@ async function workspaceView(main) {
         el("button", {type: "button", onclick: async () => { await api("prompts", {action: "delete", id: p.id}); await show(); }}, "Delete"))));
     }
     if (tab === "temporary") {
-      body.append(group("Temporary chat", el("p", {className: "muted"}, "A temporary conversation is not included in normal history and can be deleted from data controls."),
-        el("button", {type: "button", className: "primary", onclick: () => { current = 0; store.set("nexa_temporary", "1"); go("#chat"); }}, "Start temporary chat")));
+      const list = await api("temporary_conversations");
+      body.append(group("Temporary chat", el("p", {className: "muted"}, t("temporaryHelp")),
+        el("button", {type: "button", className: "primary", onclick: () => {
+          current = 0;
+          store.set("nexa_open_temporary", "");
+          store.set("nexa_temporary", "1");
+          go("#chat");
+        }}, t("startTemporaryChat"))));
+      list.items.forEach(conversation => body.append(el("div", {className:"group"},
+        el("h2", {dir:"auto"}, conversation.title),
+        el("small", {className:"muted"}, new Date(conversation.updated_at).toLocaleString()),
+        el("button", {type:"button", onclick: () => {
+          current = Number(conversation.id);
+          store.set("nexa_temporary", "");
+          store.set("nexa_open_temporary", "1");
+          go("#chat");
+        }}, t("openTemporaryChat")),
+        el("button", {type:"button", onclick: async () => {
+          if (!confirm(t("confirmDel"))) return;
+          await api("delete_conversation", {id:conversation.id});
+          if (current === Number(conversation.id)) {
+            current = 0;
+            store.set("nexa_open_temporary", "");
+          }
+          await show();
+        }}, t("del")))));
     }
   }
   [["projects","Projects"],["memory","Memory"],["prompts","Prompt library"],["temporary","Temporary chat"]].forEach(([key,label]) =>
@@ -561,8 +651,8 @@ function settingsView(main) {
       el("div", {className: "field"}, el("span", {}, t("theme")), segmented([["system", t("system"), "monitor"], ["light", t("light"), "sun"], ["dark", t("dark"), "theme"]], theme, v => { theme = v; store.set("theme", v); swap(applyPrefs); })))],
     data: () => [
       group("data", el("p", {className: "muted"}, t("privacy")), el("button", {type: "button", className: "button", onclick: () => exportData().catch(e => toast(errText(e), "err"))}, t("export")), el("a", {href: "#privacy"}, t("privacyTitle"))),
-      group("Share conversation", el("p", {className: "muted"}, "Create a public link for the currently open conversation."),
-        el("button", {type:"button", onclick: async () => {
+      group("Share conversation", el("p", {className: "muted"}, store.get("nexa_open_temporary", "") === "1" ? t("temporaryCannotShare") : t("shareHint")),
+        el("button", {type:"button", disabled:store.get("nexa_open_temporary", "") === "1", onclick: async () => {
           if (!current) { toast("Open a conversation first", "err"); return; }
           const created = await api("shares", {action:"create", conversation_id:current});
           const link = location.origin + location.pathname + "#share-" + created.item.token;

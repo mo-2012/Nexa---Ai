@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE = "nexa-v0.10.3";
+const CACHE = "nexa-v0.10.6";
 const ASSETS = [
   "./",
   "./index.html",
