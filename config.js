@@ -2,5 +2,5 @@
 window.NEXA_CONFIG = {
   url: "https://xmdkxrnowtjeglfkzegr.supabase.co",
   anonKey: "sb_publishable_qtSGJRAESkVygNBYpuersQ_L8GyXcuE",
-  version: "0.10.6"
+  version: "0.10.7"
 };

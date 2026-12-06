@@ -451,6 +451,7 @@ async function chatView(main, loadList) {
             log.scrollTop = log.scrollHeight;
           } else if (event === "done") {
             current = data.conversation_id;
+            if (data.truncated) msg.textContent = t("response_truncated");
           } else if (event === "research") {
             const sourceLinks = (Array.isArray(data.sources) ? data.sources : []).slice(0, 5).flatMap(source => {
               if (!source || typeof source.url !== "string") return [];

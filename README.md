@@ -10,7 +10,7 @@ NEXA AI is a static multi-model workspace backed by Supabase PostgreSQL, Auth, S
 ## 2. AI function (Supabase > Edge Functions)
 1. Deploy the repository-root `index.ts` as `nexa-chat`.
 2. To support NEXA API-key-only requests, turn "Verify JWT" OFF only after deploying and staging-testing this version. The function verifies Supabase session tokens with `auth.getUser`, or verifies a hashed NEXA key, its expiry/revocation state, permissions, rate limit, and owning NEXA profile before any operation. If the setting remains ON, external API-key-only requests will be rejected by the gateway; do not document or expose API keys as working in that configuration.
-3. Edge Functions > Secrets, add: `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` (and optionally `FALLBACK_BASE_URL`, `FALLBACK_API_KEY`, `FALLBACK_MODEL`, `AI_MAX_TOKENS`).
+3. Edge Functions > Secrets, add: `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` (and optionally `FALLBACK_BASE_URL`, `FALLBACK_API_KEY`, `FALLBACK_MODEL`, `AI_MAX_TOKENS`). Output defaults to 4,096 tokens per provider response (up to 8,192 when configured); code mode automatically requests up to two continuations if the provider reports that an answer hit its output limit.
    Add `ALLOWED_ORIGIN=https://nexa-ai.ilogia-eg.com` (for local testing, include additional origins as a comma-separated list).
    Add `AI_MODELS` as a comma-separated model allowlist when more than one model should be selectable.
    Add `BRAVE_SEARCH_API_KEY` only if live web research should be enabled.
@@ -45,7 +45,7 @@ The API key is limited to chat and uses the same user/site quotas plus its own r
 
 ## Included capabilities
 
-- Streaming chat, stop, retry, regeneration, model selection, provider fallback, research and code modes.
+- Streaming chat, stop, retry, regeneration, model selection, provider fallback, research and code modes. Code mode automatically continues responses that hit the provider output limit, within a bounded number of continuation requests.
 - Private file uploads with per-user Storage paths, text/HTML/JSON/CSV/Markdown extraction, PDF and DOCX extraction. Uploaded images are stored but are not analyzed by the current chat engine.
 - Uploads are sent through the Edge Function, validated against file signatures, and limited to 20 MiB per file; direct authenticated Storage writes/deletes are disabled by the P0 migration.
 - XLSX spreadsheet extraction, private storage, and optional live Brave web research with source links and explicit unavailable/no-results states.

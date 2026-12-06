@@ -30,7 +30,7 @@ function err(code: string, status: number, message = "", extra: Record<string, u
 }
 
 function providerList() {
-  const configuredMax = Number(env("AI_MAX_TOKENS")) || 1500;
+  const configuredMax = Number(env("AI_MAX_TOKENS")) || 4096;
   const max = Math.max(1, Math.min(configuredMax, 8192));
   const primary = {
     base_url: env("AI_BASE_URL"),
@@ -866,7 +866,10 @@ Deno.serve(async (req) => {
         }
       }
     }
-    if (conversation?.mode === "code") messages.push({ role: "system", content: "Act as a code assistant. Prefer precise, secure, maintainable code and explain important tradeoffs." });
+    if (conversation?.mode === "code") messages.push({
+      role: "system",
+      content: "Act as a code assistant. Prefer precise, secure, maintainable code and explain important tradeoffs. For implementation requests, provide complete, directly usable code for the requested scope; do not omit sections with ellipses or placeholders unless requested. Label files clearly and finish code fences. If a response must continue because of an output limit, continue from the exact stopping point without repeating earlier code.",
+    });
     if (untrustedContext.length) messages.push({ role: "user", content: untrustedContext.join("\n\n") });
     messages.push(...boundedHistory.map((item) => ({ role: item.role, content: item.content })));
   } catch {
@@ -915,6 +918,9 @@ Deno.serve(async (req) => {
       let usedProvider: typeof chosen[number] | null = null;
       let inputTokens: number | null = null;
       let outputTokens: number | null = null;
+      let truncated = false;
+      let continuationPending = false;
+      const maxCodeContinuations = conversation?.mode === "code" ? 2 : 0;
 
       try {
       if (researchEvent) streamEvent(controller, encoder, "research", researchEvent);
@@ -928,48 +934,73 @@ Deno.serve(async (req) => {
         currentProviderAbort = abort;
         const abortProvider = () => abort.abort();
         req.signal.addEventListener("abort", abortProvider, { once: true });
-        const timer = setTimeout(() => abort.abort(), 60000);
+        const timer = setTimeout(() => abort.abort(), conversation?.mode === "code" ? 120000 : 60000);
         let fallbackAllowed = true;
         try {
-          const response = await fetch(provider.base_url.replace(/\/$/, "") + "/chat/completions", {
-            method: "POST",
-            signal: abort.signal,
-            headers: { "Content-Type": "application/json", Authorization: "Bearer " + provider.api_key },
-            body: JSON.stringify({ model: provider.model, messages, max_tokens: provider.max_tokens, stream: true }),
-          });
-          if (!response.ok) {
-            fallbackAllowed = response.status === 408 || response.status === 429 || response.status >= 500;
-            throw new Error("provider_request_failed");
-          }
-          if (!response.body) throw new Error("provider_no_stream");
-
           usedProvider = provider;
-          const reader = response.body.getReader();
-          const decoder = new TextDecoder();
-          let buffer = "";
-          while (true) {
-            if (clientCancelled || req.signal.aborted) throw new DOMException("Client cancelled", "AbortError");
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split(/\r?\n/);
-            buffer = lines.pop() ?? "";
-            for (const line of lines) {
-              if (!line.startsWith("data: ")) continue;
-              const payload = line.slice(6).trim();
-              if (!payload || payload === "[DONE]") continue;
-              try {
-                const event = JSON.parse(payload);
-                const delta = event.choices?.[0]?.delta?.content;
-                if (typeof delta === "string" && delta) {
-                  fullText += delta;
-                  streamEvent(controller, encoder, "delta", { text: delta });
-                }
-                if (event.usage) {
-                  inputTokens = event.usage.prompt_tokens ?? inputTokens;
-                  outputTokens = event.usage.completion_tokens ?? outputTokens;
-                }
-              } catch { /* Ignore provider keep-alive or malformed stream frames. */ }
+          for (let continuation = 0; continuation <= maxCodeContinuations; continuation++) {
+            continuationPending = continuation > 0;
+            const previousLength = fullText.length;
+            let finishReason = "";
+            let turnInputTokens: number | null = null;
+            let turnOutputTokens: number | null = null;
+            const requestMessages = continuation === 0 ? messages : [
+              ...messages,
+              { role: "assistant", content: fullText },
+              { role: "user", content: "Continue the previous response from the exact point it stopped. Do not repeat any earlier text or code. Complete all remaining requested code and close any open code fences." },
+            ];
+            const response = await fetch(provider.base_url.replace(/\/$/, "") + "/chat/completions", {
+              method: "POST",
+              signal: abort.signal,
+              headers: { "Content-Type": "application/json", Authorization: "Bearer " + provider.api_key },
+              body: JSON.stringify({ model: provider.model, messages: requestMessages, max_tokens: provider.max_tokens, stream: true }),
+            });
+            if (!response.ok) {
+              fallbackAllowed = response.status === 408 || response.status === 429 || response.status >= 500;
+              throw new Error("provider_request_failed");
+            }
+            if (!response.body) throw new Error("provider_no_stream");
+
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = "";
+            while (true) {
+              if (clientCancelled || req.signal.aborted) throw new DOMException("Client cancelled", "AbortError");
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split(/\r?\n/);
+              buffer = lines.pop() ?? "";
+              for (const line of lines) {
+                if (!line.startsWith("data: ")) continue;
+                const payload = line.slice(6).trim();
+                if (!payload || payload === "[DONE]") continue;
+                try {
+                  const event = JSON.parse(payload);
+                  const choice = event.choices?.[0];
+                  const delta = choice?.delta?.content;
+                  if (typeof delta === "string" && delta) {
+                    fullText += delta;
+                    streamEvent(controller, encoder, "delta", { text: delta });
+                  }
+                  if (typeof choice?.finish_reason === "string") finishReason = choice.finish_reason;
+                  if (event.usage) {
+                    turnInputTokens = event.usage.prompt_tokens ?? turnInputTokens;
+                    turnOutputTokens = event.usage.completion_tokens ?? turnOutputTokens;
+                  }
+                } catch { /* Ignore provider keep-alive or malformed stream frames. */ }
+              }
+            }
+            if (turnInputTokens !== null) inputTokens = (inputTokens ?? 0) + turnInputTokens;
+            if (turnOutputTokens !== null) outputTokens = (outputTokens ?? 0) + turnOutputTokens;
+            if (fullText.length === previousLength) throw new Error("provider_empty_response");
+            continuationPending = false;
+
+            const hitOutputLimit = finishReason === "length" || finishReason === "max_tokens";
+            if (!hitOutputLimit) break;
+            if (continuation === maxCodeContinuations) {
+              truncated = true;
+              break;
             }
           }
           if (!fullText) throw new Error("provider_empty_response");
@@ -979,6 +1010,10 @@ Deno.serve(async (req) => {
             await finalizeUsage("cancelled", provider);
             closeStream();
             return;
+          }
+          if (continuationPending && fullText) {
+            truncated = true;
+            break;
           }
           const canFallback = !fullText && fallbackAllowed && provider !== chosen[chosen.length - 1];
           if (!canFallback) {
@@ -1034,7 +1069,11 @@ Deno.serve(async (req) => {
           }
         }
         await finalizeUsage("ok", usedProvider, inputTokens, outputTokens);
-        streamEvent(controller, encoder, "done", { conversation_id: conversationId, model: usedProvider.model });
+        streamEvent(controller, encoder, "done", {
+          conversation_id: conversationId,
+          model: usedProvider.model,
+          truncated,
+        });
       } else {
         await finalizeUsage("error", usedProvider ?? undefined, inputTokens, outputTokens, "Provider returned no response");
         streamEvent(controller, encoder, "error", { code: owner ? "provider_error" : "busy" });
