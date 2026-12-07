@@ -41,20 +41,28 @@ async function verifyPassword(pw) {
 function checkPw(pw) { if (pw.length < 10 || pw.length > 72) fail("weak_password"); }
 
 async function streamChat(body) {
-  const s = await session();
+  let s = await session();
   if (!s) throw {code: "unauthenticated"};
   const controller = new AbortController();
-  const response = await fetch(`${NEXA_CONFIG.url}/functions/v1/nexa-chat`, {
+  const request = token => fetch(`${NEXA_CONFIG.url}/functions/v1/nexa-chat`, {
     method: "POST",
     signal: body.signal || controller.signal,
     headers: {
-      "Authorization": `Bearer ${s.access_token}`,
+      "Authorization": `Bearer ${token}`,
       "apikey": NEXA_CONFIG.anonKey,
       "Content-Type": "application/json",
       "Accept": "text/event-stream"
     },
     body: JSON.stringify({action: "chat", ...body, signal: undefined})
   });
+  let response = await request(s.access_token);
+  if (response.status === 401) {
+    const refreshed = await SB.auth.refreshSession();
+    if (refreshed.error) throw mapErr(refreshed.error);
+    s = refreshed.data.session;
+    if (!s) throw {code: "unauthenticated"};
+    response = await request(s.access_token);
+  }
   if (!response.ok) {
     let data = null;
     try { data = await response.json(); } catch {}
@@ -118,12 +126,21 @@ async function api(action, body = {}, query = "") {
         let prof = (await SB.from("nexa_profiles").select("id,name,role").eq("id", s.user.id).maybeSingle()).data;
         if (!prof) { try { prof = await ensureProfile(s.user.user_metadata?.name); } catch { return out; } }
         const st = ok(await SB.rpc("nexa_stats")), owner = prof.role === "owner";
+        const imageCredits = ok(await SB.rpc("nexa_image_credit_state"));
         out.user = {id: prof.id, email: s.user.email, name: prof.name, role: prof.role};
         out.stats = st;
+        out.billing = {
+          image_credits: imageCredits,
+          image_generation_enabled: false,
+          subscriptions_enabled: false
+        };
         out.features = {research_enabled: null, image_analysis: "unknown", status:"unavailable"};
         try {
           const capabilities = await SB.functions.invoke("nexa-chat", {body: {action: "capabilities"}});
-          if (!capabilities.error && capabilities.data) out.features = {...capabilities.data, status:"available"};
+          if (!capabilities.error && capabilities.data) {
+            out.features = {...capabilities.data, status:"available"};
+            out.billing.image_generation_enabled = capabilities.data.image_generation_enabled === true;
+          }
         } catch {
           out.features = {research_enabled: null, image_analysis: "unknown", status:"unavailable"};
         }
@@ -175,6 +192,13 @@ async function api(action, body = {}, query = "") {
       }
       case "stream":
         return await streamChat(body);
+      case "generate_image": {
+        const r = await SB.functions.invoke("nexa-chat", {body: {action: "generate_image", prompt: body.prompt}});
+        if (!r.error) return r.data;
+        let data = null;
+        try { data = await r.error.context.json(); } catch {}
+        throw {code: data?.error?.code || "image_generation_failed", message: data?.error?.message};
+      }
       case "projects": {
         if (body.action === "create") {
           const name = typeof body.name === "string" ? body.name.trim() : "";

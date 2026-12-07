@@ -4,6 +4,7 @@ const store = {get(k, d) { try { return localStorage.getItem(k) || d; } catch { 
 let lang = store.get("lang", (navigator.language || "").startsWith("ar") ? "ar" : "en");
 let theme = store.get("theme", "system");
 let S = {}, current = 0, busy = false, pending = "", collapsed = store.get("collapsed", "") === "1";
+let imageStudioResults = [], imageStudioUserId = "";
 const t = k => STRINGS[lang][k] || STRINGS.en[k] || STRINGS[lang].generic;
 
 function applyPrefs() {
@@ -60,7 +61,9 @@ function copyBtn(text) {
   return el("button", {type: "button", className: "iconbtn", title: t("copy"), "aria-label": t("copy"), onclick: async e => { const b = e.currentTarget; try { await navigator.clipboard.writeText(text); b.classList.add("done"); b.title = t("copied"); setTimeout(() => b.classList.remove("done"), 1500); } catch {} }}, icon("copy"));
 }
 
-const ICONS = {menu: "M4 7h16M4 12h16M4 17h10", edit: "M5 19h4L19 9l-4-4L5 15zM13 7l4 4", trash: "M5 7h14M9 7V5h6v2m-8 0 1 13h8l1-13", copy: "M9 9h10v11H9zM5 15V4h10", redo: "M19 12a7 7 0 1 1-2-5m2-3v4h-4", dash: "M5 20V11m7 9V4m7 16v-6", theme: "M12 4a8 8 0 1 0 8 8c-5 2-10-3-8-8z", shield: "M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z", home: "M4 11 12 4l8 7v9h-5v-6H9v6H4z", chat: "M4 5h16v11H9l-5 4z", settings: "M4 7h9m4 0h3M4 17h3m4 0h9M15 4v6M9 14v6", logout: "M10 4H5v16h5m4-12 4 4-4 4m4-4H9", send: "M12 19V5m-6 6 6-6 6 6", plus: "M12 5v14M5 12h14", check: "M5 12.500l4.500 4.500L19 7", alert: "M12 9v4m0 4h.01M4 20h16L12 4z", eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6", eyeoff: "M3 3l18 18M10.600 6.100A9.500 9.500 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.200 3.800M6.400 6.900C3.700 8.700 2 12 2 12s4 7 10 7c1.600 0 3-.4 4.200-1M9.900 9.900a3 3 0 0 0 4.200 4.200", sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.500 1.500m11 11L19 19M5 19l1.500-1.500m11-11L19 5", monitor: "M3 5h18v11H3zM8 20h8m-4-4v4", star: "M12 2c1 6.5 3.500 9 10 10-6.500 1-9 3.500-10 10-1-6.500-3.500-9-10-10 6.500-1 9-3.500 10-10z"};
+const ICONS = {menu: "M4 7h16M4 12h16M4 17h10", edit: "M5 19h4L19 9l-4-4L5 15zM13 7l4 4", trash: "M5 7h14M9 7V5h6v2m-8 0 1 13h8l1-13", copy: "M9 9h10v11H9zM5 15V4h10", redo: "M19 12a7 7 0 1 1-2-5m2-3v4h-4", dash: "M5 20V11m7 9V4m7 16v-6", theme: "M12 4a8 8 0 1 0 8 8c-5 2-10-3-8-8z", shield: "M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z", home: "M4 11 12 4l8 7v9h-5v-6H9v6H4z", chat: "M4 5h16v11H9l-5 4z", image: "M4 4h16v16H4zM8 14l3-3 5 5m-1-6h.01", settings: "M4 7h9m4 0h3M4 17h3m4 0h9M15 4v6M9 14v6", logout: "M10 4H5v16h5m4-12 4 4-4 4m4-4H9", send: "M12 19V5m-6 6 6-6 6 6", plus: "M12 5v14M5 12h14", check: "M5 12.500l4.500 4.500L19 7", alert: "M12 9v4m0 4h.01M4 20h16L12 4z", eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6", eyeoff: "M3 3l18 18M10.600 6.100A9.500 9.500 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.200 3.800M6.400 6.900C3.700 8.700 2 12 2 12s4 7 10 7c1.600 0 3-.4 4.200-1M9.900 9.900a3 3 0 0 0 4.200 4.200", sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.500 1.500m11 11L19 19M5 19l1.500-1.500m11-11L19 5", monitor: "M3 5h18v11H3zM8 20h8m-4-4v4", star: "M12 2c1 6.5 3.500 9 10 10-6.500 1-10 3.500-10 10-1-6.500-3.500-9-10-10 6.500-1 9-3.500 10-10z"};
+ICONS.volume = "M3 9v6h4l5 4V5L7 9H3zm12-1a5 5 0 0 1 0 8m2-11a9 9 0 0 1 0 14";
+ICONS.mic = "M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm7-3a7 7 0 0 1-14 0m7 7v4m-4 0h8";
 function icon(name) {
   const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
   svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("class", "icon i-" + name); svg.setAttribute("aria-hidden", "true");
@@ -132,13 +135,18 @@ async function route() {
   applyPrefs();
   try {
     await refresh();
+    const userId = S.user?.id || "";
+    if (userId !== imageStudioUserId) {
+      imageStudioResults = [];
+      imageStudioUserId = userId;
+    }
     if (id !== routeId) return;
     document.body.classList.remove("drawer-open");
     const page = location.hash.slice(1);
     if (page.startsWith("share-")) return sharedView(page.slice(6));
     if (page === "privacy") return privacyView();
     if (!S.user) return page === "login" ? authView("login") : page === "register" ? authView("register") : landingView();
-    await shell({dashboard: "dashboard", settings: "settings", workspace: "workspace"}[page] || "chat", id);
+    await shell({dashboard: "dashboard", settings: "settings", workspace: "workspace", studio: "studio", plans: "plans"}[page] || "chat", id);
   } catch (e) { $app.replaceChildren(el("main", {className: "narrow"}, el("p", {className: "error"}, errText(e)), el("button", {type: "button", className: "primary", onclick: route}, t("reload")))); }
 }
 
@@ -185,7 +193,9 @@ async function sharedView(token) {
 }
 function privacyView() {
   $app.replaceChildren(el("main", {className: "document"}, el("div", {className: "top"}, brand("#"), el("div", {className: "actions"}, langSelect(), themeBtn())),
-    el("h1", {}, t("privacyTitle")), [1, 2, 3, 4, 5].map(n => [el("h2", {}, t(`p${n}h`)), el("p", {}, t("pv" + n))]), el("p", {}, el("a", {href: "#"}, t("back")))));
+    el("h1", {}, t("privacyTitle")), [1, 2, 3, 4, 5].map(n => [el("h2", {}, t(`p${n}h`)), el("p", {}, t("pv" + n))]),
+    el("h2", {}, t("imagePrivacyHeading")), el("p", {}, t("imagePrivacyNote")),
+    el("p", {}, el("a", {href: "#"}, t("back")))));
 }
 function authView(mode) {
   const reg = mode === "register";
@@ -216,10 +226,13 @@ async function shell(page, id) {
     el("button", {type: "button", className: "new", onclick: newChat}, icon("plus"), t("newChat")),
     search, history,
     el("a", {href: "#settings", className: "me", onclick: close}, el("span", {className: "av"}, [...S.user.name.trim()][0]?.toUpperCase() || "?"), el("span", {className: "who"}, el("b", {dir: "auto"}, S.user.name), el("small", {className: "muted", dir: "ltr"}, S.user.email))),
-    el("nav", {}, navLink("dashboard", "dash", "dashboard"), navLink("workspace", "star", "workspace"), navLink("settings", "settings", "settings"), navLink("privacy", "shield", "privacyTitle"),
+    el("nav", {}, navLink("chat", "chat", "chat"), navLink("studio", "image", "imageStudio"), navLink("plans", "star", "plans"), navLink("dashboard", "dash", "dashboard"), navLink("workspace", "star", "workspace"), navLink("settings", "settings", "settings"), navLink("privacy", "shield", "privacyTitle"),
       el("button", {type: "button", className: "navitem out", onclick: async () => { await api("logout", {}); current = 0; pending = ""; store.set("nexa_temporary",""); store.set("nexa_open_temporary",""); go("#"); }}, icon("logout"), el("span", {}, t("logout")))));
+  const mobileNav = el("nav", {className: "mobile-nav", "aria-label": t("primaryNav")},
+    navLink("chat", "chat", "chat"), navLink("studio", "image", "imageStudio"),
+    navLink("plans", "star", "plans"), navLink("settings", "settings", "settings"));
   const root = el("div", {className: "shell" + (collapsed ? " collapsed" : "")}, side, el("div", {className: "scrim", onclick: close}),
-    el("div", {className: "pane"}, el("header", {className: "bar"}, iconBtn("menu", t("menu"), toggle, "opener"), title, themeBtn(), iconBtn("plus", t("newChat"), newChat, "barnew")), main));
+    el("div", {className: "pane"}, el("header", {className: "bar"}, iconBtn("menu", t("menu"), toggle, "opener"), title, themeBtn(), iconBtn("plus", t("newChat"), newChat, "barnew")), main), mobileNav);
   $app.replaceChildren(root);
 
   async function loadList() {
@@ -239,6 +252,8 @@ async function shell(page, id) {
   if (page === "chat") await chatView(main, loadList);
   else if (page === "dashboard") dashboardView(main);
   else if (page === "workspace") workspaceView(main);
+  else if (page === "studio") imageStudioView(main);
+  else if (page === "plans") plansView(main);
   else settingsView(main);
 }
 
@@ -252,6 +267,117 @@ function dashboardView(main) {
     owner ? [el("h2", {}, t("provider")), el("p", {className: "provider"}, el("span", {className: "dot" + (p.configured ? " ready" : "")}), el("bdi", {}, p.configured ? p.model : t("notConfigured"))),
       p.fallback ? el("p", {className: "provider"}, el("span", {className: "dot"}), el("bdi", {}, p.fallback.model), el("small", {className: "muted"}, t("fallback"))) : null,
       el("p", {className: "muted"}, t("later"))] : null));
+}
+
+function imageStudioView(main) {
+  const credits = S.billing?.image_credits || {};
+  const enabled = S.billing?.image_generation_enabled === true;
+  const creditValue = el("b", {}, String(Number(credits.balance || 0)));
+  const prompt = el("textarea", {
+    className: "image-prompt",
+    rows: 4,
+    maxLength: 2048,
+    required: true,
+    dir: "auto",
+    placeholder: t("imagePromptPlaceholder"),
+    "aria-label": t("imagePromptLabel")
+  });
+  const error = el("p", {className: "error", role: "alert"});
+  const status = el("p", {className: "muted image-generation-status", role: "status", "aria-live": "polite"});
+  const results = el("div", {className: "studio-results"});
+  const generate = el("button", {
+    type: "button",
+    className: "primary studio-generate",
+    disabled: !enabled || Number(credits.balance || 0) < 1,
+    onclick: async () => {
+      const description = prompt.value.trim();
+      error.textContent = "";
+      if (!description) {
+        error.textContent = t("invalid_image_prompt");
+        prompt.focus();
+        return;
+      }
+      generate.disabled = true;
+      status.textContent = t("imageGenerating");
+      try {
+        const result = await api("generate_image", {prompt: description});
+        if (typeof result?.image_data_url !== "string" ||
+            !result.image_data_url.startsWith("data:image/jpeg;base64,")) {
+          throw {code: "image_generation_failed"};
+        }
+        imageStudioResults.unshift({image_data_url: result.image_data_url, prompt: description});
+        imageStudioResults = imageStudioResults.slice(0, 6);
+        if (Number.isInteger(result.credits?.balance)) {
+          S.billing.image_credits.balance = result.credits.balance;
+          creditValue.textContent = String(result.credits.balance);
+        }
+        renderResults();
+        status.textContent = t("imageGenerationDone");
+      } catch (e) {
+        error.textContent = errText(e);
+        status.textContent = "";
+      } finally {
+        generate.disabled = !enabled || Number(S.billing?.image_credits?.balance || 0) < 1;
+      }
+    }
+  }, icon("image"), t(enabled ? "generateImage" : "providerSetupRequired"));
+  function renderResults() {
+    if (!imageStudioResults.length) {
+      results.replaceChildren(el("div", {className: "gallery-empty"}, icon("image"), el("p", {}, t("imageGalleryEmpty"))));
+      return;
+    }
+    results.replaceChildren(...imageStudioResults.map((item, index) => el("article", {className: "studio-result-card"},
+      el("img", {src: item.image_data_url, alt: t("generatedImageAlt"), loading: "lazy"}),
+      el("p", {dir: "auto"}, item.prompt),
+      el("a", {className: "button image-download", href: item.image_data_url, download: `nexa-image-${index + 1}.jpg`}, t("downloadImage")))));
+  }
+  renderResults();
+  main.append(el("div", {className: "page studio-page"},
+    el("div", {className: "studio-heading"},
+      el("div", {}, el("p", {className: "eyebrow"}, t("imageStudio")), el("h1", {}, t("studioTitle")),
+        el("p", {className: "muted"}, t("studioIntro"))),
+      el("a", {className: "credit-chip", href: "#plans"}, icon("star"),
+        el("span", {}, creditValue, el("small", {}, t("imageCredits"))))),
+    el("section", {className: "studio-card"},
+      el("div", {className: "studio-art", "aria-hidden": "true"}, icon("image"), el("span", {}, "N")),
+      el("span", {className: "status-pill" + (enabled ? " ready" : "")}, el("i"), t(enabled ? "imageServiceReady" : "imageServiceOff")),
+      el("h2", {}, enabled ? t("studioReadyTitle") : t("studioSetupTitle")),
+      el("p", {className: "muted"}, enabled ? t("studioReadyBody") : t("studioSetupBody")),
+      el("div", {className: "studio-form"},
+        el("label", {}, t("imagePromptLabel"), prompt),
+        generate,
+        error,
+        status,
+        el("small", {className: "muted"}, t("safeImagesOnly")),
+        el("small", {className: "muted"}, t("imagePrivacyNote")))),
+    el("section", {className: "studio-gallery"},
+      el("div", {className: "section-heading"}, el("h2", {}, t("yourImages")), el("span", {className: "muted"}, t("downloadOnly"))),
+      results)));
+}
+
+function plansView(main) {
+  const credits = S.billing?.image_credits || {};
+  const nextReset = credits.renews_at
+    ? new Date(credits.renews_at).toLocaleDateString(lang === "ar" ? "ar" : "en", {year: "numeric", month: "short", day: "numeric", timeZone: "UTC"})
+    : "";
+  main.append(el("div", {className: "page plans-page"},
+    el("p", {className: "eyebrow"}, t("plans")),
+    el("h1", {}, t("plansTitle")),
+    el("p", {className: "muted plans-intro"}, t("plansIntro")),
+    el("section", {className: "current-plan"},
+      el("div", {}, el("span", {className: "status-pill ready"}, el("i"), t("currentPlan")),
+        el("h2", {}, t("freePlan")),
+        el("p", {className: "muted"}, t("freePlanDescription"))),
+      el("div", {className: "plan-credit-total"}, el("b", {}, String(Number(credits.balance || 0))),
+        el("span", {}, `/ ${Number(credits.monthly_allowance || 10)} ${t("creditsPerMonth")}`))),
+    el("p", {className: "reset-note"}, nextReset ? t("creditResetDate").replace("{date}", nextReset) : t("creditResetMonthly")),
+    el("div", {className: "plan-list"},
+      ["plus", "pro"].map(plan => el("article", {className: "plan-card"},
+        el("span", {className: "status-pill"}, el("i"), t("planPreview")),
+        el("h2", {}, t(plan === "plus" ? "plusPlan" : "proPlan")),
+        el("p", {className: "muted"}, t("planPriceNotSet")),
+        el("button", {type: "button", disabled: true}, t("checkoutDisabled"))))),
+    el("p", {className: "billing-notice", role: "status"}, t("billingSetupNotice"))));
 }
 
 async function chatView(main, loadList) {
@@ -290,7 +416,7 @@ async function chatView(main, loadList) {
   updateModeHint();
   const fileInput = el("input", {type:"file", multiple:true, accept:".txt,.md,.csv,.json,.html,.pdf,.docx,.xlsx,.png,.jpg,.jpeg,.webp", "aria-label":t("attachFiles")});
   const fileTray = el("div", {className:"file-tray", "aria-live":"polite"});
-  const fileHint = el("small", {className:"muted"}, t("fileSupportHint"));
+  const fileHint = el("small", {className:"file-hint muted"}, t("fileSupportHint"));
   const formatSize = size => size < 1024 * 1024 ? `${Math.max(1,Math.round(size/1024))} KB` : `${(size/1024/1024).toFixed(1)} MB`;
   async function uploadFiles(files) {
     for (const file of files) {
@@ -349,7 +475,7 @@ async function chatView(main, loadList) {
   });
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const speechOutputAvailable = "speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined";
-  const voiceStatus = el("small", {className:"muted", role:"status", "aria-live":"polite"});
+  const voiceStatus = el("small", {className:"voice-status muted", role:"status", "aria-live":"polite"});
   const idleVoiceMessage = () => !SpeechRecognition
     ? t("voiceInputUnsupported")
     : speechOutputAvailable ? t("voicePrivacy") : `${t("voicePrivacy")} ${t("voiceOutputUnsupported")}`;
@@ -401,10 +527,13 @@ async function chatView(main, loadList) {
     return languageVoices.sort((a, b) => score(b) - score(a))[0] ?? null;
   };
   const setVoiceButton = active => {
-    voiceBtn.textContent = t(active ? "voiceStop" : "voiceStart");
-    voiceBtn.title = t(active ? "voiceStop" : "voiceStart");
-    voiceBtn.setAttribute("aria-label", t(active ? "voiceStop" : "voiceStart"));
+    const label = t(active ? "voiceStop" : "voiceStart");
+    voiceBtn.replaceChildren(icon("mic"), el("span", {className:"voice-visible-label"}, label));
+    voiceBtn.title = label;
+    voiceBtn.setAttribute("aria-label", label);
     voiceBtn.setAttribute("aria-pressed", String(active));
+    voiceBtn.classList.toggle("is-active", active);
+    chat.classList.toggle("voice-active", active);
   };
   const speakText = (text, session = null) => new Promise(resolve => {
     const requestId = ++speechRequestId;
@@ -586,7 +715,7 @@ async function chatView(main, loadList) {
       setVoiceButton(true);
       startVoiceRecognition(session);
     }
-  }, t("voiceStart"));
+  }, icon("mic"), el("span", {className:"voice-visible-label"}, t("voiceStart")));
   const readLatest = async () => {
     if (busy) return;
     if (!speechOutputAvailable) { toast(t("voiceOutputUnsupported"), "err"); return; }
@@ -615,9 +744,23 @@ async function chatView(main, loadList) {
     "aria-label":t("voiceReadLatest"),
     disabled:!speechOutputAvailable,
     onclick:readLatest
-  }, icon("star"), el("span", {className:"sr-only"}, t("voiceReadLatest")));
+  }, icon("volume"), el("span", {className:"sr-only"}, t("voiceReadLatest")));
   voiceStatus.textContent = idleVoiceMessage();
-  const controls = el("div", {className: "chat-controls"}, agentSelect, modeSelect, modelSelect, voiceSelect, voiceBtn, speakBtn, el("label", {className:"attach", title:t("attachFiles"), "aria-label":t("attachFiles")}, icon("plus"), el("span", {className:"sr-only"}, t("attachFiles")), fileInput));
+  const attachBtn = el("label", {className:"attach", title:t("attachFiles"), "aria-label":t("attachFiles")}, icon("plus"), el("span", {className:"sr-only"}, t("attachFiles")), fileInput);
+  const moreButton = el("button", {
+    type:"button",
+    className:"iconbtn chat-options",
+    title:t("moreOptions"),
+    "aria-label":t("moreOptions"),
+    "aria-expanded":"false",
+    onclick:e => {
+      const expanded = chat.classList.toggle("show-more-controls");
+      e.currentTarget.setAttribute("aria-expanded", String(expanded));
+    }
+  }, icon("settings"));
+  const controls = el("div", {className: "chat-controls"},
+    el("div", {className:"chat-primary-row"}, modeSelect, voiceBtn, attachBtn, moreButton),
+    el("div", {className:"chat-advanced-controls"}, agentSelect, modelSelect, voiceSelect, speakBtn));
   const dropHint = el("div",{className:"drop-hint","aria-hidden":"true"},t("dropFiles"));
   const chat = el("div", {className: "chat"}, log, el("div", {className: "dock"}, msg, fileTray, fileHint, voiceStatus, controls, modeHint, c.node, el("small", {className: "muted"}, S.provider.configured ? t("disclaimer") : t("no_provider"))),dropHint);
   chat.addEventListener("dragover",event=>{event.preventDefault();chat.classList.add("dragover");});

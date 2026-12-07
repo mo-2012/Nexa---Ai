@@ -13,6 +13,20 @@ const env = (key: string) => Deno.env.get(key) ?? "";
 const host = (url: string) => { try { return new URL(url).host; } catch { return "unknown"; } };
 const encodeSse = (event: string, data: unknown) =>
   `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+const DEFAULT_IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
+
+function cloudflareImageConfig() {
+  const accountId = env("CLOUDFLARE_ACCOUNT_ID");
+  const apiToken = env("CLOUDFLARE_API_TOKEN");
+  const model = env("CLOUDFLARE_IMAGE_MODEL") || DEFAULT_IMAGE_MODEL;
+  if (!/^[a-f0-9]{32}$/i.test(accountId) || !apiToken || apiToken.length > 512 ||
+      !/^@cf\/[a-z0-9._-]+\/[a-z0-9._-]+$/i.test(model)) return null;
+  return {accountId, apiToken, model};
+}
+
+function isExplicitImagePrompt(prompt: string) {
+  return /\b(?:porn(?:ography)?|nude|naked|sex(?:ual)?|erotic|hentai|xxx|genitals?|topless|nsfw)\b|عري|إباح(?:ي|ية|يات)?|جنس(?:ي|ية)?|أعضاء تناسلية/iu.test(prompt);
+}
 
 function allowedOrigin(origin: string | null) {
   const allowed = (env("ALLOWED_ORIGIN") || "https://nexa-ai.ilogia-eg.com")
@@ -391,6 +405,7 @@ Deno.serve(async (req) => {
     return json({
       research_enabled: Boolean(env("BRAVE_SEARCH_API_KEY")),
       image_analysis: "storage_only",
+      image_generation_enabled: Boolean(cloudflareImageConfig()),
     }, 200, origin);
   }
   if (body.action === "status") {
@@ -403,6 +418,88 @@ Deno.serve(async (req) => {
       models,
       host: providers[0] ? host(providers[0].base_url) : "",
       fallback: providers[1] ? { model: providers[1].model, base_url: providers[1].base_url } : null,
+    }, 200, origin);
+  }
+
+  if (body.action === "generate_image") {
+    if (authentication.method !== "session") return err("session_required", 403, "", {}, origin);
+    const config = cloudflareImageConfig();
+    if (!config) return err("image_provider_unconfigured", 503, "", {}, origin);
+    const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+    if (!prompt || prompt.length > 2048) return err("invalid_image_prompt", 422, "", {}, origin);
+    if (isExplicitImagePrompt(prompt)) return err("image_prompt_unsafe", 422, "", {}, origin);
+
+    const requestId = crypto.randomUUID();
+    const reservation = await db.rpc("nexa_reserve_image_credit", {
+      p_user_id: user.id,
+      p_request_id: requestId,
+    });
+    if (reservation.error) return err("image_accounting_failed", 500, "", {}, origin);
+    if (!reservation.data?.ok) {
+      return err("insufficient_image_credits", 402, "", {credits: reservation.data?.balance}, origin);
+    }
+
+    let image: string;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 90000);
+    try {
+      const modelUrl = `https://api.cloudflare.com/client/v4/accounts/${config.accountId}/ai/run/${config.model}`;
+      const response = await fetch(modelUrl, {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          "Authorization": `Bearer ${config.apiToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({prompt, steps: 4}),
+      });
+      if (!response.ok) throw new Error("cloudflare_image_request_failed");
+      const responseText = new TextDecoder("utf-8", {fatal: true})
+        .decode(await readBoundedBytes(response, 18 * 1024 * 1024));
+      const result = JSON.parse(responseText);
+      image = result?.success === true && typeof result?.result?.image === "string"
+        ? result.result.image
+        : "";
+      if (!image || image.length > 16 * 1024 * 1024 || image.length % 4 !== 0 ||
+          !/^[A-Za-z0-9+/]+={0,2}$/.test(image)) {
+        throw new Error("cloudflare_image_response_invalid");
+      }
+    } catch {
+      const refunded = await db.rpc("nexa_finish_image_credit", {
+        p_user_id: user.id,
+        p_request_id: requestId,
+        p_success: false,
+      });
+      if (refunded.error) return err("image_credit_refund_pending", 500, "", {}, origin);
+      return err("image_generation_failed", 502, "", {}, origin);
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    let finished = await db.rpc("nexa_finish_image_credit", {
+      p_user_id: user.id,
+      p_request_id: requestId,
+      p_success: true,
+    });
+    if (finished.error) {
+      finished = await db.rpc("nexa_finish_image_credit", {
+        p_user_id: user.id,
+        p_request_id: requestId,
+        p_success: true,
+      });
+    }
+    if (finished.error || finished.data?.status !== "completed") {
+      const refunded = await db.rpc("nexa_finish_image_credit", {
+        p_user_id: user.id,
+        p_request_id: requestId,
+        p_success: false,
+      });
+      if (refunded.error) return err("image_credit_refund_pending", 500, "", {}, origin);
+      return err("image_accounting_failed", 500, "", {}, origin);
+    }
+    return json({
+      image_data_url: `data:image/jpeg;base64,${image}`,
+      credits: {balance: finished.data.balance},
     }, 200, origin);
   }
 
